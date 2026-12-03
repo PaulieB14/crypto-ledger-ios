@@ -380,6 +380,7 @@ struct WalletImportView: View {
             loans = (await lendingTask) ?? []
             // Receipt and debt tokens are the loan, not extra holdings.
             let blocked = Set(loans.flatMap(\.representedTokens).map { $0.lowercased() })
+                .union(Lending.knownReceiptTokens)
             reachedAnyChain = scan.reachedAnyChain
             // Only filter on "has a live price" when we actually have prices. If
             // the catalog didn't load, every holding fails that test and the

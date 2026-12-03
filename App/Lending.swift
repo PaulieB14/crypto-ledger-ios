@@ -191,10 +191,12 @@ enum Lending {
               let oracle = await addressCall(rpc: market.rpc, to: provider, selector: "fca513a8"),
               let reserves = await reservesList(rpc: market.rpc, pool: market.pool)
         else {
-            // The pool answered, so this is not an outage, but without reserves
-            // we cannot tell a receipt token from a holding. Say nothing rather
-            // than book a loan we cannot keep from being double-counted.
-            return (true, nil)
+            // The pool reported a position (or this is a refresh of a loan we
+            // hold) but the reserve list did not come back. That is a failed
+            // read, not "no loan". Answering `true` here made a refresh treat
+            // the loan as repaid and delete it, and made an import show the
+            // aTokens as plain wallet holdings with no loan beside them.
+            return (false, nil)
         }
 
         var legs: [(asset: String, supplied: Decimal, debt: Decimal)] = []
@@ -266,7 +268,14 @@ enum Lending {
             }
         }
 
-        guard !collateral.isEmpty || !debt.isEmpty else { return (true, nil) }
+        guard !collateral.isEmpty || !debt.isEmpty else {
+            // Only a clean read of every reserve, against account totals that
+            // are themselves zero, means the loan is gone. Anything else (some
+            // reserve calls failed, or the totals say there is a position we
+            // could not itemise) is "unknown" and must not clear the ledger.
+            return (fullyRead && collateralBase == 0 && debtBase == 0, nil)
+        }
+        Self.rememberReceiptTokens(represented)
         // Aave's account totals leave out supplies with collateral switched
         // off, but those legs are still booked. Show what will be booked, and
         // fall back to the account total only when a leg has no oracle price.
@@ -286,6 +295,24 @@ enum Lending {
             healthFactor: health,
             representedTokens: represented,
             fullyRead: fullyRead))
+    }
+
+    // MARK: - Receipt tokens
+
+    private static let receiptKey = "argus.loans.receiptTokens"
+
+    /// aTokens and debt tokens ever seen on a read lending position, lowercased.
+    /// The import hides these because they are the loan, not extra holdings.
+    /// Remembering them keeps them hidden when a later read of the same loan
+    /// fails, instead of showing aWETH as a zero-cost wallet holding.
+    static var knownReceiptTokens: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: receiptKey) ?? [])
+    }
+
+    static func rememberReceiptTokens(_ tokens: [String]) {
+        guard !tokens.isEmpty else { return }
+        let all = knownReceiptTokens.union(tokens.map { $0.lowercased() })
+        UserDefaults.standard.set(Array(all), forKey: receiptKey)
     }
 
     // MARK: - JSON-RPC / ABI
@@ -309,6 +336,16 @@ enum Lending {
     /// Hex words of an eth_call result, without the 0x. Nil if the node did
     /// not answer — which the caller must not confuse with a zero balance.
     static func ethCall(rpc: String, to: String, data: String) async -> [String]? {
+        // Public RPCs shed load under a burst (an import scans every market at
+        // once). One dropped call used to read as "no position". Retry twice.
+        for attempt in 0..<3 {
+            if let words = await ethCallOnce(rpc: rpc, to: to, data: data) { return words }
+            if attempt < 2 { try? await Task.sleep(nanoseconds: UInt64(400_000_000 * (attempt + 1))) }
+        }
+        return nil
+    }
+
+    private static func ethCallOnce(rpc: String, to: String, data: String) async -> [String]? {
         guard let url = URL(string: rpc) else { return nil }
         var req = URLRequest(url: url, timeoutInterval: 20)
         req.httpMethod = "POST"
