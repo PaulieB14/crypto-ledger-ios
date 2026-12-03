@@ -310,6 +310,17 @@ extension HoldingsRefresh {
         let sweep = (lastLoanSweep.map { Date().timeIntervalSince($0) > loanSweepInterval }) ?? true
         var swept = false
 
+        // Rows imported before wrapped natives were booked as the chain's
+        // coin still say "WETH". Rename them so the symbol-keyed reconcile
+        // below can update the same row instead of zeroing it.
+        let originalEntries = entries
+        let entries = retargetWrappedNativeLoanSymbols(originalEntries)
+        let symbolRewrites: [(account: String, from: Decimal, to: Decimal)] = zip(originalEntries, entries).compactMap { before, after in
+            guard before.assetID != after.assetID else { return nil }
+            return (account: "\(before.accountID) \(before.assetID) → \(after.assetID)",
+                    from: abs(before.qtyDelta), to: abs(after.qtyDelta))
+        }
+
         var updates: [LendingRefreshUpdate] = []
         var found: [Lending.Position] = []
         for address in addresses {
@@ -352,10 +363,10 @@ extension HoldingsRefresh {
         if swept { lastLoanSweep = Date() }
 
         guard !updates.isEmpty else {
-            return LendingRefresh(result: Result(entries: entries), newLoans: found)
+            return LendingRefresh(result: Result(entries: entries, changed: symbolRewrites), newLoans: found)
         }
         let reconciled = LendingReconciler.reconcile(entries: entries, updates: updates)
-        return LendingRefresh(result: Result(entries: reconciled.entries, changed: reconciled.changed),
+        return LendingRefresh(result: Result(entries: reconciled.entries, changed: symbolRewrites + reconciled.changed),
                               newLoans: found)
     }
 
@@ -384,5 +395,30 @@ extension HoldingsRefresh {
         var all = dismissedLoans
         all.insert(id)
         UserDefaults.standard.set(Array(all), forKey: dismissedKey)
+    }
+
+    /// Rewrite WETH (and other wrapped-native symbols) to the native coin on
+    /// imported loan accounts only. Wallet WETH, if the user actually holds it,
+    /// is left alone.
+    static func retargetWrappedNativeLoanSymbols(_ entries: [LedgerEntry]) -> [LedgerEntry] {
+        entries.map { entry in
+            let isLoan = LendingAccountKey.protocols.contains { entry.accountID.hasPrefix($0 + " ") }
+            guard isLoan,
+                  let native = Lending.wrappedNativeAliases[entry.assetID.uppercased()],
+                  native != entry.assetID.uppercased() else { return entry }
+            return LedgerEntry(
+                id: entry.id,
+                sourceID: entry.sourceID,
+                externalRef: entry.externalRef,
+                timestamp: entry.timestamp,
+                accountID: entry.accountID,
+                assetID: native,
+                qtyDelta: entry.qtyDelta,
+                kind: entry.kind,
+                unitPriceUSD: entry.unitPriceUSD,
+                groupID: entry.groupID,
+                transferGroupID: entry.transferGroupID,
+                healthFactor: entry.healthFactor)
+        }
     }
 }
