@@ -190,6 +190,7 @@ final class PortfolioStore {
     /// Add a loan the launch refresh found.
     func acceptNewLoan(_ p: Lending.Position) {
         newLoans.removeAll { $0.id == p.id }
+        Lending.rememberContracts(for: p)
         addTransactions(Lending.drafts(for: p) { [spot] in spot[$0.uppercased()] })
     }
 

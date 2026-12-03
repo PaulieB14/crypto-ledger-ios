@@ -522,8 +522,9 @@ struct WalletImportView: View {
 
         // Stamped at the oracle's current price. No historical replay:
         // the purchase price is editable after import.
-        let loanDrafts: [TransactionDraft] = loans
-            .filter { selected.contains(loanKey($0)) }
+        let pickedLoans = loans.filter { selected.contains(loanKey($0)) }
+        pickedLoans.forEach { Lending.rememberContracts(for: $0) }
+        let loanDrafts: [TransactionDraft] = pickedLoans
             .flatMap { Lending.drafts(for: $0) { catalog.price(for: $0) } }
         if !drafts.isEmpty || !stakeDrafts.isEmpty || !loanDrafts.isEmpty {
             HoldingsRefresh.remember(address: address)

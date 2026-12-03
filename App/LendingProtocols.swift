@@ -44,6 +44,20 @@ extension Lending {
         return p.collateral.map { draft($0, .balance) } + p.debt.map { draft($0, .liability) }
     }
 
+    /// Remember each non-native leg's contract so the launch refresh can reprice
+    /// it by contract (DefiLlama). CoinGecko's top 1000 has no entry for cbBTC,
+    /// wstETH, WBTC, weETH, sDAI and most other lending collateral, so without
+    /// this a leg stays at whatever the oracle said on import day.
+    /// Wrapped natives are booked as ETH / POL and priced by CoinGecko; skip them.
+    static func rememberContracts(for p: Position) {
+        let natives = Set(wrappedNative.values.map { $0.symbol })
+        for leg in p.collateral + p.debt {
+            let symbol = leg.symbol.uppercased()
+            guard leg.underlying != nativeMarker, !natives.contains(symbol) else { continue }
+            TokenRegistry.remember(symbol: symbol, chain: p.chain, contract: leg.underlying)
+        }
+    }
+
     /// Symbols of debts the user typed in by hand. An imported loan in one of
     /// these coins may be the same loan, and adding both counts it twice.
     static func overlap(_ p: Position, manualDebts: Set<String>) -> [String] {
@@ -71,6 +85,11 @@ extension Lending {
         .optimism: ("ETH", "0x4200000000000000000000000000000000000006"),
         .arbitrum: ("ETH", "0x82af49447d8a07e3bd95bd0d56f35241523fbab1"),
         .polygon: ("POL", "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270"),
+        // Aave v3 runs on Scroll and zkSync, Compound v3 has a WETH market on
+        // Unichain. All three read back "WETH" and were booked under that name.
+        .scroll: ("ETH", "0x5300000000000000000000000000000000000004"),
+        .zksync: ("ETH", "0x5aea5775959fbc2557cc8789bc1bf90a239d9a91"),
+        .unichain: ("ETH", "0x4200000000000000000000000000000000000006"),
     ]
 
     /// Ledger symbols that used to be the ERC-20 name of a wrapped native

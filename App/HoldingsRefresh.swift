@@ -334,6 +334,8 @@ extension HoldingsRefresh {
             for position in scan.positions {
                 seen.insert(Lending.scopeKey(position.protocolName, WalletChain(rawValue: position.chain) ?? .ethereum))
                 if accounts.contains(position.accountLabel) || accounts.contains(position.legacyAccountLabel) {
+                    // Loans already in the ledger: make sure each leg is repriced by contract.
+                    Lending.rememberContracts(for: position)
                     let debt = Dictionary(position.debt.map { ($0.symbol.uppercased(), $0.amount) }, uniquingKeysWith: +)
                     let collateral = Dictionary(position.collateral.map { ($0.symbol.uppercased(), $0.amount) }, uniquingKeysWith: +)
                     updates.append(LendingRefreshUpdate(
