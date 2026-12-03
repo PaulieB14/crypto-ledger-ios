@@ -235,8 +235,9 @@ enum Lending {
             guard let configW, let first = configW.first,
                   let symW,
                   let decimals = tokenDecimals(uint(first)),
-                  let symbol = decodeSymbol(symW), !symbol.isEmpty
+                  let rawSymbol = decodeSymbol(symW), !rawSymbol.isEmpty
             else { fullyRead = false; continue }
+            let symbol = displaySymbol(for: leg.asset, chain: market.chain, tokenSymbol: rawSymbol)
 
             if let tokenW, tokenW.count >= 3 {
                 for w in tokenW.prefix(3) {

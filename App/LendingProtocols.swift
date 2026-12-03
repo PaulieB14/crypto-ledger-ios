@@ -73,13 +73,38 @@ extension Lending {
         .polygon: ("POL", "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270"),
     ]
 
+    /// Ledger symbols that used to be the ERC-20 name of a wrapped native
+    /// (Aave's ETH market is a WETH reserve, so `symbol()` returns "WETH").
+    /// Refresh keys loan rows by symbol, so those rows must be renamed to the
+    /// native coin or they are dropped as if the loan was repaid.
+    static let wrappedNativeAliases: [String: String] = [
+        "WETH": "ETH",
+        "WMATIC": "POL",
+        "WPOL": "POL",
+    ]
+
+    /// Aave, Compound and Morpho expose WETH as the underlying of the ETH
+    /// market. The user usually deposited ETH (Aave `depositETH`), and the
+    /// official UIs show ETH. Book it as ETH so it merges with wallet ETH and
+    /// can be priced from the CoinGecko catalog. WETH has no market-cap rank
+    /// there, so a "WETH" holding would stay stuck at the import-day price.
+    static func displaySymbol(for token: String, chain: WalletChain, tokenSymbol: String) -> String {
+        let t = token.lowercased()
+        if let wrapped = wrappedNative[chain],
+           t == nativeMarker || t == wrapped.contract.lowercased() {
+            return wrapped.symbol
+        }
+        return tokenSymbol
+    }
+
     private struct TokenMeta: Sendable { var symbol: String; var decimals: Int }
 
     /// Symbol and decimals, read from the token itself. Nil when it does not
     /// answer — the caller must treat the position as not fully read.
     private static func meta(_ token: String, chain: WalletChain, rpc: String) async -> TokenMeta? {
-        if token == nativeMarker {
-            return wrappedNative[chain].map { TokenMeta(symbol: $0.symbol, decimals: 18) }
+        if let wrapped = wrappedNative[chain],
+           token == nativeMarker || token.lowercased() == wrapped.contract.lowercased() {
+            return TokenMeta(symbol: wrapped.symbol, decimals: 18)
         }
         async let symW = ethCall(rpc: rpc, to: token, data: "0x95d89b41")
         async let decW = ethCall(rpc: rpc, to: token, data: "0x313ce567")
@@ -439,13 +464,13 @@ extension Lending {
                   let state = item["state"] as? [String: Any],
                   let loan = market["loanAsset"] as? [String: Any] else { continue }
             var acc = byChain[chain] ?? Acc()
-            if let leg = morphoLeg(loan, raw: state["borrowAssets"]) {
+            if let leg = morphoLeg(loan, chain: chain, raw: state["borrowAssets"]) {
                 acc.debt.append(leg)
                 if let hf = decimal(item["healthFactor"]) { acc.health = min(acc.health ?? hf, hf) }
             }
-            if let leg = morphoLeg(loan, raw: state["supplyAssets"]) { acc.collateral.append(leg) }
+            if let leg = morphoLeg(loan, chain: chain, raw: state["supplyAssets"]) { acc.collateral.append(leg) }
             if let col = market["collateralAsset"] as? [String: Any],
-               let leg = morphoLeg(col, raw: state["collateral"]) { acc.collateral.append(leg) }
+               let leg = morphoLeg(col, chain: chain, raw: state["collateral"]) { acc.collateral.append(leg) }
             byChain[chain] = acc
         }
         for (chain, acc) in byChain where !acc.collateral.isEmpty || !acc.debt.isEmpty {
@@ -458,13 +483,14 @@ extension Lending {
     /// A leg from one Morpho asset and a raw amount, or nil when the amount is
     /// zero or the asset has no USD price (an unpriced asset in a listed
     /// market is rare, and booking it at $0 would understate a loan).
-    private static func morphoLeg(_ asset: [String: Any], raw: Any?) -> Leg? {
+    private static func morphoLeg(_ asset: [String: Any], chain: WalletChain, raw: Any?) -> Leg? {
         guard let amount = decimal(raw), amount > 0,
               let symbol = asset["symbol"] as? String, !symbol.isEmpty,
               let address = asset["address"] as? String,
               let decimals = asset["decimals"] as? Int,
               let price = decimal(asset["priceUsd"]), price > 0 else { return nil }
-        return Leg(symbol: symbol, amount: amount / pow10(decimals),
+        return Leg(symbol: displaySymbol(for: address, chain: chain, tokenSymbol: symbol),
+                   amount: amount / pow10(decimals),
                    underlying: address.lowercased(), unitPriceUSD: price)
     }
 
