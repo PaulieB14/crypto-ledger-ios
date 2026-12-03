@@ -95,6 +95,9 @@ enum Lending {
         let addr = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard isValidEVMAddress(addr) else { return Scan() }
         let wanted = Set(chains)
+        // A refresh of markets the ledger already holds must read the reserves
+        // even when Aave's account totals are zero (see `fetch`).
+        let deep = only != nil
         let want: @Sendable (String, WalletChain) -> Bool = { name, chain in
             wanted.contains(chain) && (only?.contains(scopeKey(name, chain)) ?? true)
         }
@@ -108,7 +111,7 @@ enum Lending {
         await withTaskGroup(of: (Market, Bool, Position?).self) { group in
             for market in aaveMarkets {
                 group.addTask {
-                    let (ok, p) = await fetch(market: market, user: addr)
+                    let (ok, p) = await fetch(market: market, user: addr, deep: deep)
                     return (market, ok, p)
                 }
             }
@@ -163,7 +166,7 @@ enum Lending {
 
     // MARK: - One market
 
-    private static func fetch(market: Market, user: String) async -> (Bool, Position?) {
+    private static func fetch(market: Market, user: String, deep: Bool = false) async -> (Bool, Position?) {
         let userWord = addressWord(user)
         guard let account = await ethCall(rpc: market.rpc, to: market.pool,
                                            data: callData("bf92857c", userWord)),
@@ -171,7 +174,12 @@ enum Lending {
 
         let collateralBase = uint(account[0])
         let debtBase = uint(account[1])
-        guard collateralBase > 0 || debtBase > 0 else { return (true, nil) }
+        // `getUserAccountData` leaves out supplies whose "use as collateral" is
+        // switched off, so a supply-only wallet can read as all zeros. That is
+        // fine for a first-time sweep (the aToken then shows as a wallet token),
+        // but on a refresh of a loan already in the ledger it would be taken as
+        // "repaid" and the row deleted. Read the reserves in that case.
+        guard deep || collateralBase > 0 || debtBase > 0 else { return (true, nil) }
 
         let collateralUSD = collateralBase / pow10(8)
         let debtUSD = debtBase / pow10(8)
