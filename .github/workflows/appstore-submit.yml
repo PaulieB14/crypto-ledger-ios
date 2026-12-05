@@ -1,0 +1,47 @@
+name: App Store submit
+
+# Submits an App Store version for review through the App Store Connect API,
+# using the same repo secrets as the TestFlight workflow. Manual only.
+# Touches the version record (build, What's New, release type, submission).
+# Never touches availability, pricing, tax, banking or agreements.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "App Store version, for example 1.0.7"
+        required: true
+      build:
+        description: "Build number, for example 50"
+        required: true
+      whats_new:
+        description: "What's New (en-US), plain text, no em dashes"
+        required: true
+      submit:
+        description: "Actually submit for review (false stops after attaching the build and notes)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: appstore-submit
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install "pyjwt[crypto]"
+      - name: Submit
+        env:
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ inputs.build }}
+          WHATS_NEW: ${{ inputs.whats_new }}
+          SUBMIT: ${{ inputs.submit }}
+        run: python3 scripts/asc_submit.py
