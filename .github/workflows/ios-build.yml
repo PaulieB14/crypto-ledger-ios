@@ -48,6 +48,14 @@ jobs:
       - name: Review prompt policy
         run: cd Tests/ReviewPrompt && swift run
 
+      - name: Loan health math
+        # Health factor, liquidation price, what-if and repay math for the
+        # health card and widget. Same SwiftPM pattern as the tests above.
+        run: cd Tests/LoanHealth && swift run
+
+      - name: LedgerCore tests
+        run: cd LedgerCore && swift test
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -62,3 +70,15 @@ jobs:
             -scheme CryptoLedger \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO
+
+      - name: Build widget extension (iOS Simulator, unsigned)
+        # Compiled on every PR so it stays buildable. It is not embedded in the
+        # app until the App Group and App ID exist (docs/widget-setup.md).
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project CryptoLedger.xcodeproj \
+            -scheme ArgusWidget \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO
+

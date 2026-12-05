@@ -136,3 +136,68 @@ struct LendingReconcilerTests {
         #expect(result.changed.isEmpty)
     }
 }
+
+@Suite("New legs after import")
+struct LendingNewLegTests {
+    private let wallet = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    private func dec(_ s: String) -> Decimal { Decimal(string: s)! }
+    private var key: String { LendingAccountKey.accountID(protocolName: "Aave", chainLabel: "Ethereum", wallet: wallet) }
+
+    private func base() -> [LedgerEntry] {
+        [LedgerEntry(id: "c", sourceID: "manual", externalRef: "c", timestamp: Date(timeIntervalSince1970: 0),
+                     accountID: key, assetID: "ETH", qtyDelta: 10, kind: .airdrop, unitPriceUSD: 2000)]
+    }
+
+    private func update(newLegs: Set<String>, fullyRead: Bool = true) -> LendingRefreshUpdate {
+        LendingRefreshUpdate(
+            accountID: key, legacyAccountID: "Aave Ethereum",
+            debt: ["USDC": dec("5000")], collateral: ["ETH": 10, "CBBTC": dec("0.5")],
+            fullyRead: fullyRead, healthFactor: dec("2.4"),
+            prices: ["USDC": 1, "CBBTC": 60000, "ETH": 2000], newLegs: newLegs)
+    }
+
+    @Test("A borrow and a supply added after import are booked when marked new")
+    func booksNewLegs() {
+        let r = LendingReconciler.reconcile(entries: base(), updates: [
+            update(newLegs: [LendingRefreshUpdate.legKey(debt: true, symbol: "USDC"),
+                             LendingRefreshUpdate.legKey(debt: false, symbol: "CBBTC")])
+        ], asOf: Date(timeIntervalSince1970: 100))
+        let debt = r.entries.first { $0.assetID == "USDC" }
+        #expect(debt?.qtyDelta == dec("-5000"))
+        #expect(debt?.kind == .liability)
+        #expect(debt?.healthFactor == dec("2.4"))
+        let btc = r.entries.first { $0.assetID == "CBBTC" }
+        #expect(btc?.qtyDelta == dec("0.5"))
+        #expect(btc?.unitPriceUSD == 60000)
+        #expect(btc?.accountID == key)
+        // Running again does not duplicate.
+        let again = LendingReconciler.reconcile(entries: r.entries, updates: [
+            update(newLegs: [LendingRefreshUpdate.legKey(debt: true, symbol: "USDC"),
+                             LendingRefreshUpdate.legKey(debt: false, symbol: "CBBTC")])
+        ])
+        #expect(again.entries.filter { $0.assetID == "USDC" }.count == 1)
+        #expect(again.entries.filter { $0.assetID == "CBBTC" }.count == 1)
+    }
+
+    @Test("Nothing is added unless the caller marks it new")
+    func defaultAddsNothing() {
+        let r = LendingReconciler.reconcile(entries: base(), updates: [update(newLegs: [])])
+        #expect(!r.entries.contains { $0.assetID == "USDC" || $0.assetID == "CBBTC" })
+    }
+
+    @Test("A partial read never adds a leg")
+    func partialAddsNothing() {
+        let r = LendingReconciler.reconcile(entries: base(), updates: [
+            update(newLegs: [LendingRefreshUpdate.legKey(debt: true, symbol: "USDC")], fullyRead: false)
+        ])
+        #expect(!r.entries.contains { $0.assetID == "USDC" })
+    }
+
+    @Test("An account the user never imported gets nothing")
+    func unknownAccountAddsNothing() {
+        let r = LendingReconciler.reconcile(entries: [], updates: [
+            update(newLegs: [LendingRefreshUpdate.legKey(debt: true, symbol: "USDC")])
+        ])
+        #expect(r.entries.isEmpty)
+    }
+}

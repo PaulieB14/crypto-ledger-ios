@@ -379,8 +379,10 @@ struct WalletImportView: View {
             }
             loans = (await lendingTask) ?? []
             // Receipt and debt tokens are the loan, not extra holdings.
-            let blocked = Set(loans.flatMap(\.representedTokens).map { $0.lowercased() })
-                .union(Lending.knownReceiptTokens)
+            // Both sets are `chain:contract`: an address means nothing off its chain.
+            let blocked = Set(loans.flatMap { p in
+                p.representedTokens.map { Lending.receiptKey(chain: p.chain, contract: $0) }
+            }).union(Lending.knownReceiptTokens)
             reachedAnyChain = scan.reachedAnyChain
             // Only filter on "has a live price" when we actually have prices. If
             // the catalog didn't load, every holding fails that test and the
@@ -412,7 +414,7 @@ struct WalletImportView: View {
             var merged: [String: WalletHolding] = [:]
             var priceByID: [String: Decimal] = [:]
             var unpriced = 0
-            for h in scan.holdings where !blocked.contains(h.contract.lowercased()) {
+            for h in scan.holdings where !blocked.contains(Lending.receiptKey(chain: h.chain, contract: h.contract)) {
                 // Identity + price, in priority order:
                 //  1. DefiLlama, addressed by (chain, contract) and filtered on
                 //     its own confidence score. Addressing by contract means a

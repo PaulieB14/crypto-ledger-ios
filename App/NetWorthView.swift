@@ -259,6 +259,10 @@ struct NetWorthView: View {
                 // on purpose. It does not read the portfolio.
                 MarketCycleCard()
 
+                ForEach(store.loanHealth) { report in
+                    LoanHealthCard(report: report)
+                }
+
                 if !store.newLoans.isEmpty {
                     newLoansCard
                 }

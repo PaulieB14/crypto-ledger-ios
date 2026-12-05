@@ -323,6 +323,8 @@ extension HoldingsRefresh {
 
         var updates: [LendingRefreshUpdate] = []
         var found: [Lending.Position] = []
+        var health: [LoanHealthReport] = []
+        let now = Date()
         for address in addresses {
             let wallet = LendingAccountKey.normalizedWallet(address)
             let mine = known[wallet] ?? []
@@ -338,13 +340,20 @@ extension HoldingsRefresh {
                     Lending.rememberContracts(for: position)
                     let debt = Dictionary(position.debt.map { ($0.symbol.uppercased(), $0.amount) }, uniquingKeysWith: +)
                     let collateral = Dictionary(position.collateral.map { ($0.symbol.uppercased(), $0.amount) }, uniquingKeysWith: +)
+                    var prices: [String: Decimal] = [:]
+                    for leg in position.collateral + position.debt {
+                        if let p = leg.unitPriceUSD, p > 0 { prices[leg.symbol.uppercased()] = p }
+                    }
                     updates.append(LendingRefreshUpdate(
                         accountID: position.accountLabel,
                         legacyAccountID: position.legacyAccountLabel,
                         debt: debt,
                         collateral: collateral,
                         fullyRead: position.fullyRead,
-                        healthFactor: position.healthFactor))
+                        healthFactor: position.healthFactor,
+                        prices: prices,
+                        newLegs: Self.allowedNewLegs(position, entries: entries)))
+                    if let report = Self.healthReport(position, at: now) { health.append(report) }
                 } else if !dismissed.contains(position.id) {
                     found.append(position)
                 }
@@ -352,6 +361,17 @@ extension HoldingsRefresh {
             // A market that answered with no position for a loan we hold is a
             // repaid loan. Without this, a loan closed to zero was never
             // cleared: there was no position to build an update from.
+            // A loan we hold whose read failed (and the API had nothing): the
+            // health card says "unknown" rather than leaving the loan out.
+            for key in mine where scan.failed.contains(key) && !seen.contains(key) {
+                let parts = key.split(separator: ":")
+                guard parts.count == 2, let chain = WalletChain(rawValue: String(parts[1])),
+                      ["Aave", "Spark"].contains(String(parts[0])) else { continue }
+                let proto = String(parts[0])
+                health.append(LoanHealthReport(
+                    id: LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet),
+                    name: "\(proto) \(chain.label)", status: .unknown, updatedAt: now))
+            }
             for key in mine where scan.answered.contains(key) && !seen.contains(key) {
                 let parts = key.split(separator: ":")
                 guard parts.count == 2, let chain = WalletChain(rawValue: String(parts[1])) else { continue }
@@ -365,11 +385,13 @@ extension HoldingsRefresh {
         if swept { lastLoanSweep = Date() }
 
         guard !updates.isEmpty else {
-            return LendingRefresh(result: Result(entries: entries, changed: symbolRewrites), newLoans: found)
+            return LendingRefresh(result: Result(entries: entries, changed: symbolRewrites), newLoans: found,
+                                  health: health, readAny: !addresses.isEmpty)
         }
         let reconciled = LendingReconciler.reconcile(entries: entries, updates: updates)
+        Self.recordSeenLegs(accounts: updates.map(\.accountID), entries: reconciled.entries)
         return LendingRefresh(result: Result(entries: reconciled.entries, changed: symbolRewrites + reconciled.changed),
-                              newLoans: found)
+                              newLoans: found, health: health, readAny: true)
     }
 
     struct LendingRefresh: Sendable {
@@ -377,6 +399,75 @@ extension HoldingsRefresh {
         /// Positions on a watched wallet that are not in the ledger and were
         /// not dismissed. Never added silently; the user is asked.
         var newLoans: [Lending.Position] = []
+        /// One per Aave or Spark loan in the ledger that this refresh asked about.
+        var health: [LoanHealthReport] = []
+        /// False when no wallet is watched, so the caller keeps the last card.
+        var readAny: Bool = false
+    }
+
+    // MARK: - Legs added after import
+
+    private static let seenLegsKey = "argus.loans.seenLegs"
+
+    private static var seenLegs: [String: [String]] {
+        get { UserDefaults.standard.dictionary(forKey: seenLegsKey) as? [String: [String]] ?? [:] }
+        set { UserDefaults.standard.set(newValue, forKey: seenLegsKey) }
+    }
+
+    private static func ledgerLegs(account: String, legacy: String?, entries: [LedgerEntry]) -> Set<String> {
+        Set(entries.filter { $0.accountID == account || (legacy != nil && $0.accountID == legacy) }
+            .map { LendingRefreshUpdate.legKey(debt: $0.kind == .liability, symbol: $0.assetID) })
+    }
+
+    /// Legs on an imported loan that appeared after import: a new borrow, or
+    /// a new collateral asset. A leg that was ever in the ledger and is gone
+    /// now was removed by the user, so it is not offered again. The first
+    /// refresh after this version only records what exists, so a leg someone
+    /// deleted earlier does not come back either.
+    static func allowedNewLegs(_ p: Lending.Position, entries: [LedgerEntry]) -> Set<String> {
+        guard p.fullyRead, p.source == .onchain else { return [] }
+        let fresh = Set(p.debt.map { LendingRefreshUpdate.legKey(debt: true, symbol: $0.symbol) }
+            + p.collateral.map { LendingRefreshUpdate.legKey(debt: false, symbol: $0.symbol) })
+        let inLedger = ledgerLegs(account: p.accountLabel, legacy: p.legacyAccountLabel, entries: entries)
+        var all = seenLegs
+        guard let seen = all[p.accountLabel] else {
+            all[p.accountLabel] = Array(fresh.union(inLedger)).sorted()
+            seenLegs = all
+            return []
+        }
+        return fresh.subtracting(seen).subtracting(inLedger)
+    }
+
+    /// Remember every leg now in the ledger for these accounts. A new leg too
+    /// small to book stays unseen and is booked once it is worth a dollar.
+    static func recordSeenLegs(accounts: [String], entries: [LedgerEntry]) {
+        var all = seenLegs
+        for account in Set(accounts) where all[account] != nil {
+            let now = ledgerLegs(account: account, legacy: nil, entries: entries)
+            all[account] = Array(Set(all[account] ?? []).union(now)).sorted()
+        }
+        seenLegs = all
+    }
+
+    /// Health card input for one Aave or Spark position. Nil for other protocols.
+    static func healthReport(_ p: Lending.Position, at date: Date) -> LoanHealthReport? {
+        guard ["Aave", "Spark"].contains(p.protocolName) else { return nil }
+        let collateral = p.collateral.map {
+            HealthLeg(symbol: $0.symbol, amount: $0.amount, priceUSD: $0.unitPriceUSD,
+                      liquidationThreshold: $0.liquidationThreshold, usedAsCollateral: $0.usedAsCollateral)
+        }
+        let debt = p.debt.map { HealthLeg(symbol: $0.symbol, amount: $0.amount, priceUSD: $0.unitPriceUSD) }
+        // A chain read with debt always carries a health factor. Missing one
+        // here means the word did not decode, so the loan is unknown.
+        if !debt.isEmpty && p.healthFactor == nil {
+            return LoanHealthReport(id: p.accountLabel, name: p.legacyAccountLabel, status: .unknown, updatedAt: date)
+        }
+        let complete = p.source == .aaveAPI || p.fullyRead
+        return LoanHealthReport(
+            id: p.accountLabel, name: p.legacyAccountLabel,
+            status: .read(reported: p.healthFactor, collateral: collateral, debt: debt,
+                          legsComplete: complete, fromAPI: p.source == .aaveAPI),
+            updatedAt: date)
     }
 
     static let loanSweepInterval: TimeInterval = 30 * 24 * 3600

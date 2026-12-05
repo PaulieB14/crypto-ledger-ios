@@ -55,6 +55,32 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         CODE_SIGNING_ALLOWED: NO
 
+  # Home Screen and Lock Screen widget: lowest loan health factor.
+  # Built in PR CI through its own scheme so the code is always compiled.
+  # NOT embedded in the app yet: shipping it needs an App ID, an App Group and
+  # signed archives (see docs/widget-setup.md). Embedding it before that
+  # portal setup would risk breaking the TestFlight export.
+  ArgusWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widget
+        excludes:
+          - "*.entitlements"
+      - path: App/LoanHealth.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.paulbarba.cryptoledger.widget
+        DEVELOPMENT_TEAM: 3G88YKSHG7
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Widget/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Argus
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "6.0"
+        SKIP_INSTALL: YES
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGNING_ALLOWED: NO
+
 schemes:
   CryptoLedger:
     build:
@@ -62,3 +88,7 @@ schemes:
         CryptoLedger: all
     run:
       config: Debug
+  ArgusWidget:
+    build:
+      targets:
+        ArgusWidget: all
