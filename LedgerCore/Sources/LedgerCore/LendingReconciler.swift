@@ -71,6 +71,13 @@ public struct LendingRefreshUpdate: Sendable {
     public var collateral: [String: Decimal]
     public var fullyRead: Bool
     public var healthFactor: Decimal?
+    /// Symbol → current USD price, used only to book a new leg.
+    public var prices: [String: Decimal]
+    /// Legs the caller has confirmed are new since import, as
+    /// `LendingRefreshUpdate.legKey(debt:symbol:)`. Only these may be created.
+    /// Empty by default, so nothing is ever added without the caller asking;
+    /// a leg the user deleted is never put back.
+    public var newLegs: Set<String>
 
     public init(
         accountID: String,
@@ -78,7 +85,9 @@ public struct LendingRefreshUpdate: Sendable {
         debt: [String: Decimal],
         collateral: [String: Decimal],
         fullyRead: Bool,
-        healthFactor: Decimal?
+        healthFactor: Decimal?,
+        prices: [String: Decimal] = [:],
+        newLegs: Set<String> = []
     ) {
         self.accountID = accountID
         self.legacyAccountID = legacyAccountID
@@ -86,6 +95,13 @@ public struct LendingRefreshUpdate: Sendable {
         self.collateral = collateral
         self.fullyRead = fullyRead
         self.healthFactor = healthFactor
+        self.prices = prices
+        self.newLegs = newLegs
+    }
+
+    /// `debt:USDC` or `collateral:CBBTC`.
+    public static func legKey(debt: Bool, symbol: String) -> String {
+        "\(debt ? "debt" : "collateral"):\(symbol.uppercased())"
     }
 }
 
@@ -107,7 +123,8 @@ public enum LendingReconciler {
 
     public static func reconcile(
         entries: [LedgerEntry],
-        updates: [LendingRefreshUpdate]
+        updates: [LendingRefreshUpdate],
+        asOf: Date = Date()
     ) -> LendingReconcileResult {
         guard !updates.isEmpty else {
             return LendingReconcileResult(entries: entries, changed: [])
@@ -126,12 +143,22 @@ public enum LendingReconciler {
         for update in updates {
             let legacy = legacyOwners[update.legacyAccountID]?.count == 1
                 ? update.legacyAccountID : nil
+            // A new leg is only booked on an account the user already imported,
+            // from a full read, when the caller marked it new.
+            let accountKnown = out.contains {
+                $0.accountID == update.accountID || (legacy != nil && $0.accountID == legacy)
+            }
+            let canAdd = accountKnown && update.fullyRead
             out = apply(out, accountID: update.accountID, legacyAccountID: legacy,
                         fresh: update.debt, debt: true, dropMissing: update.fullyRead,
-                        health: update.healthFactor, changed: &changed)
+                        health: update.healthFactor,
+                        newLegs: canAdd ? update.newLegs : [], prices: update.prices, asOf: asOf,
+                        changed: &changed)
             out = apply(out, accountID: update.accountID, legacyAccountID: legacy,
                         fresh: update.collateral, debt: false, dropMissing: update.fullyRead,
-                        health: nil, changed: &changed)
+                        health: nil,
+                        newLegs: canAdd ? update.newLegs : [], prices: update.prices, asOf: asOf,
+                        changed: &changed)
         }
         return LendingReconcileResult(
             entries: out.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) },
@@ -153,6 +180,9 @@ public enum LendingReconciler {
         debt: Bool,
         dropMissing: Bool,
         health: Decimal?,
+        newLegs: Set<String> = [],
+        prices: [String: Decimal] = [:],
+        asOf: Date = Date(),
         changed: inout [(String, Decimal, Decimal)]
     ) -> [LedgerEntry] {
         let mine = entries.enumerated().filter {
@@ -160,7 +190,7 @@ public enum LendingReconciler {
             let matches = id == accountID || (legacyAccountID != nil && id == legacyAccountID)
             return matches && ($0.element.kind == .liability) == debt
         }
-        guard !mine.isEmpty else { return entries }
+        guard !mine.isEmpty || !newLegs.isEmpty else { return entries }
         let byAsset = Dictionary(grouping: mine, by: { $0.element.assetID })
         var remove = Set<Int>()
         var add: [LedgerEntry] = []
@@ -214,7 +244,27 @@ public enum LendingReconciler {
             }
             changed.append(("\(accountID) \(asset)", current, target))
         }
-        guard !remove.isEmpty else { return entries }
+        // Collateral or debt added after import. Priced at today's price, so
+        // it opens at zero gain, like an import. Dust under $1 is skipped.
+        for (asset, target) in fresh.sorted(by: { $0.key < $1.key })
+        where target > 0 && byAsset[asset] == nil
+            && newLegs.contains(LendingRefreshUpdate.legKey(debt: debt, symbol: asset)) {
+            guard let price = prices[asset], price > 0, target * price >= 1 else { continue }
+            let ref = "lending-\(accountID)-\(LendingRefreshUpdate.legKey(debt: debt, symbol: asset))"
+            add.append(LedgerEntry(
+                id: ref,
+                sourceID: "manual",
+                externalRef: ref,
+                timestamp: asOf,
+                accountID: accountID,
+                assetID: asset,
+                qtyDelta: debt ? -target : target,
+                kind: debt ? .liability : .airdrop,
+                unitPriceUSD: price,
+                healthFactor: debt ? health : nil))
+            changed.append(("\(accountID) \(asset)", 0, target))
+        }
+        guard !remove.isEmpty || !add.isEmpty else { return entries }
         return entries.enumerated().filter { !remove.contains($0.offset) }.map(\.element) + add
     }
 

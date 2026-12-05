@@ -34,6 +34,19 @@ enum Lending {
         var underlying: String
         /// Oracle price in USD, when the market has one. Not a historical fill.
         var unitPriceUSD: Decimal?
+        /// Liquidation threshold as a fraction (0.83), for Aave-style collateral.
+        /// Nil when the protocol does not expose one or it was not read.
+        var liquidationThreshold: Decimal? = nil
+        /// False when the user switched "use as collateral" off for this supply.
+        var usedAsCollateral: Bool = true
+    }
+
+    /// Where a position's numbers came from.
+    enum Source: String, Hashable, Sendable {
+        /// Read from the chain.
+        case onchain
+        /// Aave's public API, used only when the chain read failed.
+        case aaveAPI
     }
 
     struct Position: Identifiable, Hashable, Sendable {
@@ -55,6 +68,7 @@ enum Lending {
         /// True only when every reserve answered. A partial read must not be
         /// treated as "you repaid".
         var fullyRead: Bool
+        var source: Source = .onchain
 
         var id: String { "\(protocolName):\(chain):\(wallet)" }
         /// Label from before the key included a wallet (`Aave Ethereum`).
@@ -73,7 +87,7 @@ enum Lending {
     /// market that was asked answered, and none of them has a position.
     static func positions(address: String, chains: [WalletChain]) async -> [Position]? {
         let scan = await scan(address: address, chains: chains)
-        return scan.answered.isEmpty ? nil : scan.positions
+        return scan.answered.isEmpty && scan.positions.isEmpty ? nil : scan.positions
     }
 
     /// What one read of a wallet found, and which `protocol:chain` pairs
@@ -82,6 +96,9 @@ enum Lending {
     struct Scan: Sendable {
         var positions: [Position] = []
         var answered: Set<String> = []
+        /// Aave-style markets whose chain read failed. Not the same as "no
+        /// loan": the health card shows these as unknown.
+        var failed: Set<String> = []
     }
 
     static func scopeKey(_ protocolName: String, _ chain: WalletChain) -> String {
@@ -118,7 +135,22 @@ enum Lending {
             for await (market, ok, position) in group {
                 if ok { out.answered.insert(scopeKey(market.protocolName, market.chain)) }
                 if let position { out.positions.append(position) }
+                if !ok { out.failed.insert(scopeKey(market.protocolName, market.chain)) }
             }
+        }
+        // Chain read failed: ask Aave's public API instead. Its answer updates
+        // amounts and health but never counts as "answered", so it can never
+        // clear a loan from the ledger (see PR #9).
+        for market in aaveMarkets where out.failed.contains(scopeKey(market.protocolName, market.chain)) {
+            if let p = await AaveAPI.position(market: market, user: addr) {
+                out.positions.append(p)
+            }
+        }
+        // Cross-check the chain's health factor against the API and log a gap.
+        for p in out.positions where p.source == .onchain && p.protocolName == "Aave" {
+            guard let market = aaveMarkets.first(where: { $0.chain.rawValue == p.chain && $0.protocolName == "Aave" })
+            else { continue }
+            await AaveAPI.crossCheck(position: p, market: market)
         }
         for part in await [compound, fluid, morpho] {
             out.positions += part.positions
@@ -199,7 +231,7 @@ enum Lending {
             return (false, nil)
         }
 
-        var legs: [(asset: String, supplied: Decimal, debt: Decimal)] = []
+        var legs: [(asset: String, supplied: Decimal, debt: Decimal, collateralOn: Bool)] = []
         var fullyRead = true
         // A handful at a time. A mainnet pool has ~70 reserves; unbounded
         // fan-out gets the public RPC to start dropping calls, which then
@@ -208,7 +240,7 @@ enum Lending {
             Array(reserves[$0..<min($0 + 8, reserves.count)])
         }
         for batch in batches {
-            await withTaskGroup(of: (String, Decimal, Decimal)?.self) { group in
+            await withTaskGroup(of: (String, Decimal, Decimal, Bool)?.self) { group in
                 for asset in batch {
                     group.addTask {
                         guard let w = await ethCall(rpc: market.rpc, to: dataProvider,
@@ -216,13 +248,16 @@ enum Lending {
                               w.count >= 3 else { return nil }
                         let supplied = uint(w[0])
                         let owed = uint(w[1]) + uint(w[2])
-                        guard supplied > 0 || owed > 0 else { return (asset, 0, 0) }
-                        return (asset, supplied, owed)
+                        // Word 8 is usageAsCollateralEnabled. Missing means an
+                        // older provider; count it as collateral like Aave does.
+                        let collateralOn = w.count > 8 ? uint(w[8]) != 0 : true
+                        guard supplied > 0 || owed > 0 else { return (asset, 0, 0, collateralOn) }
+                        return (asset, supplied, owed, collateralOn)
                     }
                 }
                 for await row in group {
                     if let row {
-                        if row.1 > 0 || row.2 > 0 { legs.append((row.0, row.1, row.2)) }
+                        if row.1 > 0 || row.2 > 0 { legs.append((row.0, row.1, row.2, row.3)) }
                     } else {
                         fullyRead = false
                     }
@@ -249,6 +284,8 @@ enum Lending {
             else { fullyRead = false; continue }
             let symbol = displaySymbol(for: leg.asset, chain: market.chain, tokenSymbol: rawSymbol)
 
+            // Word 2 of getReserveConfigurationData is the liquidation threshold in bps.
+            let threshold: Decimal? = configW.count > 2 ? uint(configW[2]) / 10_000 : nil
             if let tokenW, tokenW.count >= 3 {
                 for w in tokenW.prefix(3) {
                     let a = address(fromWord: w)
@@ -260,7 +297,9 @@ enum Lending {
             let price = (px ?? 0) > 0 ? px : nil
             if leg.supplied > 0 {
                 collateral.append(Leg(symbol: symbol, amount: leg.supplied / scale,
-                                       underlying: leg.asset.lowercased(), unitPriceUSD: price))
+                                       underlying: leg.asset.lowercased(), unitPriceUSD: price,
+                                       liquidationThreshold: (threshold ?? 0) > 0 ? threshold : nil,
+                                       usedAsCollateral: leg.collateralOn))
             }
             if leg.debt > 0 {
                 debt.append(Leg(symbol: symbol, amount: leg.debt / scale,
@@ -275,7 +314,7 @@ enum Lending {
             // could not itemise) is "unknown" and must not clear the ledger.
             return (fullyRead && collateralBase == 0 && debtBase == 0, nil)
         }
-        Self.rememberReceiptTokens(represented)
+        Self.rememberReceiptTokens(represented, chain: market.chain.rawValue)
         // Aave's account totals leave out supplies with collateral switched
         // off, but those legs are still booked. Show what will be booked, and
         // fall back to the account total only when a leg has no oracle price.
@@ -299,20 +338,35 @@ enum Lending {
 
     // MARK: - Receipt tokens
 
-    private static let receiptKey = "argus.loans.receiptTokens"
+    private static let receiptKey = "argus.loans.receiptTokens.v2"
+    private static let receiptLock = NSLock()
 
-    /// aTokens and debt tokens ever seen on a read lending position, lowercased.
-    /// The import hides these because they are the loan, not extra holdings.
-    /// Remembering them keeps them hidden when a later read of the same loan
-    /// fails, instead of showing aWETH as a zero-cost wallet holding.
+    /// aTokens and debt tokens ever seen on a read lending position, as
+    /// `chain:contract` (lowercased). Contract addresses are chain-local, so
+    /// the same address on another chain is a different token and is not
+    /// hidden. The import hides these because they are the loan, not extra
+    /// holdings, and remembering them keeps them hidden when a later read of
+    /// the same loan fails.
     static var knownReceiptTokens: Set<String> {
-        Set(UserDefaults.standard.stringArray(forKey: receiptKey) ?? [])
+        receiptLock.lock()
+        defer { receiptLock.unlock() }
+        return Set(UserDefaults.standard.stringArray(forKey: receiptKey) ?? [])
     }
 
-    static func rememberReceiptTokens(_ tokens: [String]) {
+    static func receiptKey(chain: String, contract: String) -> String {
+        "\(chain.lowercased()):\(contract.lowercased())"
+    }
+
+    /// Serialized: Aave and Spark markets finish concurrently, and an
+    /// unguarded read-modify-write let the last writer drop the others' tokens.
+    static func rememberReceiptTokens(_ tokens: [String], chain: String) {
         guard !tokens.isEmpty else { return }
-        let all = knownReceiptTokens.union(tokens.map { $0.lowercased() })
-        UserDefaults.standard.set(Array(all), forKey: receiptKey)
+        receiptLock.lock()
+        defer { receiptLock.unlock() }
+        let existing = Set(UserDefaults.standard.stringArray(forKey: receiptKey) ?? [])
+        let all = existing.union(tokens.map { receiptKey(chain: chain, contract: $0) })
+        guard all != existing else { return }
+        UserDefaults.standard.set(Array(all).sorted(), forKey: receiptKey)
     }
 
     // MARK: - JSON-RPC / ABI

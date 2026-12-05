@@ -1,6 +1,9 @@
 import Foundation
 import Observation
 import LedgerCore
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 @Observable
 @MainActor
@@ -76,6 +79,8 @@ final class PortfolioStore {
     /// Loans found on a watched wallet that are not in the ledger yet.
     /// Offered, never added on their own.
     private(set) var newLoans: [Lending.Position] = []
+    /// One health card per Aave or Spark loan, from the latest refresh.
+    private(set) var loanHealth: [LoanHealthReport] = []
 
     private let initialSpot: [String: Decimal]
     private let aggregator: SourceAggregator
@@ -236,6 +241,15 @@ final class PortfolioStore {
         let lending = await HoldingsRefresh.reconcileLending(entries: manualEntries)
         let loans = lending.result
         newLoans = lending.newLoans
+        if lending.readAny {
+            // Unknown first (it needs a look), then riskiest, then loans with no debt.
+            func rank(_ r: LoanHealthReport) -> Decimal {
+                guard r.isKnown else { return -1 }
+                return r.healthFactor ?? Decimal(Int.max)
+            }
+            loanHealth = lending.health.sorted { rank($0) < rank($1) }
+            publishLoanHealth()
+        }
         if !loans.isEmpty {
             manualEntries = loans.entries
             updates += loans.changed.map(Self.describe)
@@ -261,6 +275,14 @@ final class PortfolioStore {
         }
         recompute()
         state = .loaded
+    }
+
+    /// Hand the lowest health factor to the widget through the App Group.
+    private func publishLoanHealth() {
+        LoanHealthSnapshot(loans: loanHealth.map(\.snapshotLoan), updatedAt: Date()).save()
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
     }
 
     private static func describe(_ c: (account: String, from: Decimal, to: Decimal)) -> String {
@@ -388,6 +410,8 @@ final class PortfolioStore {
         // wipe is not a defensible reading of that promise.
         history = []
         SnapshotStore.clear()
+        loanHealth = []
+        publishLoanHealth()
         recompute()
         state = .loaded
         LedgerStore.save(manualEntries)

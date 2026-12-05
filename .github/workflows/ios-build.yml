@@ -48,6 +48,14 @@ jobs:
       - name: Review prompt policy
         run: cd Tests/ReviewPrompt && swift run
 
+      - name: Loan health math
+        # Health factor, liquidation price, what-if and repay math for the
+        # health card and widget. Same SwiftPM pattern as the tests above.
+        run: cd Tests/LoanHealth && swift run
+
+      - name: LedgerCore tests
+        run: cd LedgerCore && swift test
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
