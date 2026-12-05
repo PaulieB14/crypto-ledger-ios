@@ -20,9 +20,12 @@ targets:
     dependencies:
       - package: LedgerCore
         product: LedgerCore
+      - target: ArgusWidget
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.paulbarba.cryptoledger
+        # App Group shared with the widget (docs/widget-setup.md).
+        CODE_SIGN_ENTITLEMENTS: App/CryptoLedger.entitlements
         DEVELOPMENT_TEAM: 3G88YKSHG7
         GENERATE_INFOPLIST_FILE: YES
         # A partial plist for keys with no INFOPLIST_KEY_* build setting (the
@@ -57,9 +60,8 @@ targets:
 
   # Home Screen and Lock Screen widget: lowest loan health factor.
   # Built in PR CI through its own scheme so the code is always compiled.
-  # NOT embedded in the app yet: shipping it needs an App ID, an App Group and
-  # signed archives (see docs/widget-setup.md). Embedding it before that
-  # portal setup would risk breaking the TestFlight export.
+  # Embedded in the app. Requires the App Group and widget App ID from
+  # docs/widget-setup.md to exist before a TestFlight export.
   ArgusWidget:
     type: app-extension
     platform: iOS
@@ -71,6 +73,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.paulbarba.cryptoledger.widget
+        CODE_SIGN_ENTITLEMENTS: Widget/ArgusWidget.entitlements
         DEVELOPMENT_TEAM: 3G88YKSHG7
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Widget/Info.plist

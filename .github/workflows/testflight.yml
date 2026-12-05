@@ -46,7 +46,7 @@ jobs:
           printf '%s' "$KEY" > ~/.appstoreconnect/private_keys/AuthKey_${KEY_ID}.p8
           printf '%s' "$KEY" > "$RUNNER_TEMP/AuthKey.p8"
 
-      - name: Archive (unsigned — signed at export)
+      - name: Archive (ad-hoc signed so entitlements survive; real signing at export)
         run: |
           set -o pipefail
           xcodebuild archive \
@@ -54,9 +54,10 @@ jobs:
             -scheme "$SCHEME" \
             -destination 'generic/platform=iOS' \
             -archivePath "$RUNNER_TEMP/App.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_ALLOWED=YES \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="-" \
             DEVELOPMENT_TEAM="$TEAM_ID" \
             MARKETING_VERSION="$MARKETING_VERSION" \
             CURRENT_PROJECT_VERSION=${{ github.run_number }} \
