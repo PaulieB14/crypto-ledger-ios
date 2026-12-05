@@ -253,6 +253,8 @@ final class PortfolioStore {
             }
             loanHealth = lending.health.sorted { rank($0) < rank($1) }
             publishLoanHealth()
+            // Local alerts, if the user turned any on. Same states as the screen.
+            LoanAlertChecker.process(reports: lending.health, closed: lending.closed)
         }
         if !loans.isEmpty {
             manualEntries = loans.entries

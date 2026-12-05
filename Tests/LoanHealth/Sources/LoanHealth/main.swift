@@ -308,6 +308,206 @@ check(parsed.contains("0x5c647ce0ae10658ec44fa4e11a51c96e94efd1dd"), "parse keep
 check(parsed.count == 3, "a reserve the API did not return adds nothing")
 check(AaveReserveTokens.parse([:]).isEmpty, "empty answer, no tokens")
 
+
+// MARK: Alerts: price targets
+func priceAlert(_ dir: PriceAlert.Direction, _ target: Decimal, rearms: Bool? = nil) -> PriceAlert {
+    PriceAlert(assetID: "ETH", targetUSD: target, direction: dir, rearms: rearms)
+}
+// One-shot (older behavior): fires once, then switches off.
+do {
+    var a = priceAlert(.above, 2000)
+    var r = PriceAlertRules.step(a, price: 1900); check(!r.fire, "below target does not fire")
+    r = PriceAlertRules.step(a, price: 2000); check(r.fire && !r.alert.isActive, "crossing fires and one-shot switches off")
+    a = r.alert
+    check(!PriceAlertRules.step(a, price: 2500).fire, "a switched-off alert stays quiet")
+}
+// Re-arming: once per crossing, quiet while it stays crossed, re-arms after a 2% recovery.
+do {
+    var a = priceAlert(.above, 2000, rearms: true)
+    var r = PriceAlertRules.step(a, price: 2050); check(r.fire && r.alert.isActive && r.alert.triggered == true, "re-arming alert fires and stays active")
+    a = r.alert
+    for p in [Decimal(2100), 2300, 2001] { check(!PriceAlertRules.step(a, price: p).fire, "no repeat while above target (\(p))") }
+    r = PriceAlertRules.step(a, price: 1970); check(!r.fire && r.alert.triggered == true, "inside the 2% band is still triggered")
+    a = r.alert
+    r = PriceAlertRules.step(a, price: 1960); check(!r.fire && r.alert.triggered == nil, "2% below target re-arms")
+    a = r.alert
+    check(PriceAlertRules.step(a, price: 2010).fire, "fires again on the next crossing")
+}
+do {
+    var a = priceAlert(.below, 1500, rearms: true)
+    var r = PriceAlertRules.step(a, price: 1490); check(r.fire, "below alert fires")
+    a = r.alert
+    check(PriceAlertRules.step(a, price: 1520).alert.triggered == true, "1.3% back is not enough to re-arm")
+    r = PriceAlertRules.step(a, price: 1531); check(r.alert.triggered == nil && !r.fire, "2% back re-arms a below alert")
+}
+// A missing or failed quote changes nothing, in either direction.
+do {
+    let a = priceAlert(.above, 2000, rearms: true)
+    check(PriceAlertRules.step(a, price: nil) == (a, false), "no price, no change")
+    check(PriceAlertRules.step(a, price: 0).fire == false, "zero price never fires")
+    var fired = a; fired.triggered = true
+    check(PriceAlertRules.step(fired, price: nil).alert.triggered == true, "a failed quote does not re-arm")
+}
+// Old saved alerts (no rearms or triggered keys) still decode and stay one-shot.
+let oldAlert = #"{"id":"6C0B5E0A-0000-4000-8000-000000000001","assetID":"BTC","targetUSD":90000,"direction":"above","isActive":true,"createdAt":0}"#.data(using: .utf8)!
+let decodedOld = try? JSONDecoder().decode(PriceAlert.self, from: oldAlert)
+check(decodedOld != nil && decodedOld?.rearms == nil, "old price alert still decodes as one-shot")
+// Wrapped assets follow their base.
+check(AlertPriceLookup.price(for: "cbBTC", in: ["BTC": 90000]) == 90000, "cbBTC follows BTC")
+check(AlertPriceLookup.price(for: "WETH", in: ["ETH": 2000]) == 2000, "WETH follows ETH")
+check(AlertPriceLookup.price(for: "cbBTC", in: ["CBBTC": 91000, "BTC": 90000]) == 91000, "own quote wins")
+check(AlertPriceLookup.price(for: "XYZ", in: ["BTC": 1]) == nil, "unknown asset has no price")
+
+// MARK: Alerts: loans
+func debtObs(_ id: String = "L1", hf: Decimal, near: [LoanObservation.Proximity] = []) -> LoanObservation {
+    LoanObservation(id: id, name: "Aave Ethereum", kind: .debt(health: hf, proximity: near))
+}
+let unknownObs = LoanObservation(id: "L1", name: "Aave Ethereum", kind: .unknown)
+let noneObs = LoanObservation(id: "L1", name: "Aave Ethereum", kind: .none)
+func run(_ obs: [LoanObservation], _ s: LoanAlertSettings, _ st: LoanAlertState) -> (LoanAlertState, [AlertMessage]) {
+    let r = LoanAlertRules.evaluate(obs, settings: s, state: st); return (r.state, r.messages)
+}
+var on = LoanAlertSettings(); on.healthEnabled = true   // threshold 1.5
+
+// Off by default, nothing fires.
+check(!LoanAlertSettings().anyEnabled, "alerts are off by default")
+check(LoanAlertSettings().healthThreshold == d("1.5"), "suggested threshold is 1.5")
+check(run([debtObs(hf: d("1.1"))], LoanAlertSettings(), .init()).1.isEmpty, "disabled settings never fire")
+
+// Trigger, dedupe, hysteresis.
+do {
+    var st = LoanAlertState()
+    var (n, m) = run([debtObs(hf: d("1.6"))], on, st); check(m.isEmpty, "above threshold is quiet"); st = n
+    (n, m) = run([debtObs(hf: d("1.49"))], on, st); check(m.count == 1 && m[0].id == "health:L1", "below threshold fires once"); st = n
+    (n, m) = run([debtObs(hf: d("1.40"))], on, st); check(m.isEmpty, "no repeat while still low"); st = n
+    (n, m) = run([debtObs(hf: d("1.55"))], on, st); check(m.isEmpty, "back above threshold alone does not re-arm"); st = n
+    (n, m) = run([debtObs(hf: d("1.30"))], on, st); check(m.isEmpty, "bouncing near the line does not repeat"); st = n
+    (n, m) = run([debtObs(hf: d("1.60"))], on, st); check(m.isEmpty && n.loans["L1"]?.healthFired == false, "threshold plus 0.1 re-arms"); st = n
+    (n, m) = run([debtObs(hf: d("1.2"))], on, st); check(m.count == 1, "fires again after recovery"); st = n
+    check(!m[0].body.contains("\u{2014}") && !m[0].title.contains("\u{2014}"), "no em dash in health alert")
+}
+// Exactly at the threshold is not below it.
+check(run([debtObs(hf: d("1.5"))], on, .init()).1.isEmpty, "equal to threshold does not fire")
+
+// Unknown reads: never fire a health alert, never reset an arm, never read as safe.
+do {
+    var st = LoanAlertState()
+    st = run([debtObs(hf: d("1.3"))], on, st).0
+    for _ in 0..<5 {
+        let (n, m) = run([unknownObs], on, st); check(m.isEmpty, "unknown read sends nothing by default"); st = n
+    }
+    check(st.loans["L1"]?.healthFired == true, "unknown reads keep the fired arm")
+    let (_, m) = run([debtObs(hf: d("1.35"))], on, st); check(m.isEmpty, "no repeat after a gap of unknown reads")
+    // A fresh loan whose first reads are unknown never alerts as low.
+    var st2 = LoanAlertState()
+    for _ in 0..<5 { let (n, m) = run([unknownObs], on, st2); check(m.isEmpty, "unknown never triggers a low health alert"); st2 = n }
+}
+// Optional "couldn't check" notice: off by default, quiet, once, resets after a good read.
+do {
+    var s = on; s.unreachableEnabled = true
+    var st = LoanAlertState()
+    var msgs: [AlertMessage] = []
+    for i in 1...6 { let (n, m) = run([unknownObs], s, st); st = n; msgs += m
+        if i < 3 { check(m.isEmpty, "no notice before 3 failures (\(i))") } }
+    check(msgs.count == 1 && msgs[0].id == "unreachable:L1", "one couldn't-check notice after 3 failures")
+    check(!msgs[0].body.lowercased().contains("no debt") && !msgs[0].body.lowercased().contains("safe"), "notice never claims safe")
+    st = run([debtObs(hf: d("2.5"))], s, st).0
+    check(st.loans["L1"]?.failures == 0 && st.loans["L1"]?.unreachableSent == false, "a good read resets the failure count")
+    var off = LoanAlertSettings(); off.healthEnabled = true
+    var st2 = LoanAlertState(); var any: [AlertMessage] = []
+    for _ in 0..<6 { let (n, m) = run([unknownObs], off, st2); st2 = n; any += m }
+    check(any.isEmpty, "couldn't-check notice is off by default")
+}
+// A loan with no debt resets its arms, so a new loan can alert again.
+do {
+    var st = run([debtObs(hf: d("1.2"))], on, .init()).0
+    check(st.loans["L1"]?.healthFired == true, "fired")
+    st = run([noneObs], on, st).0
+    check(st.loans["L1"] == nil, "no debt clears the loan's state")
+    check(run([debtObs(hf: d("1.2"))], on, st).1.count == 1, "a new loan alerts again")
+    let closed = LoanAlertRules.evaluate([], settings: on, state: run([debtObs(hf: d("1.2"))], on, .init()).0, closed: ["L1"])
+    check(closed.state.loans["L1"] == nil, "a closed loan clears its state")
+}
+// Loans not asked this round keep their state; different loans are independent.
+do {
+    var st = run([debtObs("A", hf: d("1.2")), debtObs("B", hf: d("3"))], on, .init()).0
+    check(st.loans["A"]?.healthFired == true && st.loans["B"]?.healthFired == false, "loans are independent")
+    st = run([debtObs("B", hf: d("3"))], on, st).0
+    check(st.loans["A"]?.healthFired == true, "an unasked loan keeps its state")
+}
+// Turning an alert off clears its arm, so turning it on while low alerts.
+do {
+    var st = run([debtObs(hf: d("1.2"))], on, .init()).0
+    st = run([debtObs(hf: d("1.2"))], LoanAlertSettings(healthEnabled: false), st).0
+    check(run([debtObs(hf: d("1.2"))], on, st).1.count == 1, "re-enabling while low alerts")
+}
+
+// Liquidation proximity.
+func prox(_ drop: Decimal, _ sym: String = "ETH") -> LoanObservation.Proximity {
+    .init(symbol: sym, price: 2000, liquidationPrice: 2000 * (1 - drop), dropFraction: drop)
+}
+do {
+    var p = LoanAlertSettings(); p.proximityEnabled = true   // 20%
+    check(!p.healthEnabled, "proximity is independent of health alerts")
+    var st = LoanAlertState()
+    var (n, m) = run([debtObs(hf: 3, near: [prox(d("0.35"))])], p, st); check(m.isEmpty, "far from liquidation is quiet"); st = n
+    (n, m) = run([debtObs(hf: 3, near: [prox(d("0.19"))])], p, st); check(m.count == 1 && m[0].id == "proximity:L1:ETH", "within 20% fires"); st = n
+    (n, m) = run([debtObs(hf: 3, near: [prox(d("0.10"))])], p, st); check(m.isEmpty, "no repeat while closer"); st = n
+    (n, m) = run([debtObs(hf: 3, near: [prox(d("0.21"))])], p, st); check(m.isEmpty, "just outside is not enough to re-arm"); st = n
+    (n, m) = run([debtObs(hf: 3, near: [prox(d("0.23"))])], p, st); check(m.isEmpty && n.loans["L1"]?.proximityFired.isEmpty == true, "2 points past the limit re-arms"); st = n
+    (n, m) = run([debtObs(hf: 3, near: [prox(d("0.10"))])], p, st); check(m.count == 1, "fires again after recovery"); st = n
+    // Each asset is its own arm.
+    let two = run([debtObs(hf: 3, near: [prox(d("0.1"), "ETH"), prox(d("0.1"), "BTC")])], p, .init()).1
+    check(two.count == 2, "each collateral asset alerts separately")
+    // Already liquidatable.
+    let liq = run([debtObs(hf: d("0.9"), near: [prox(d("-0.05"))])], p, .init()).1
+    check(liq.count == 1 && liq[0].body.contains("at or below"), "already past liquidation price")
+    // Unknown reads change nothing here either.
+    var st2 = run([debtObs(hf: 3, near: [prox(d("0.1"))])], p, .init()).0
+    st2 = run([unknownObs], p, st2).0
+    check(run([debtObs(hf: 3, near: [prox(d("0.1"))])], p, st2).1.isEmpty, "unknown does not re-arm proximity")
+}
+
+// Observations come from the same state rules as the screen.
+do {
+    let debt = HealthLeg(symbol: "USDC", amount: 12000, priceUSD: 1)
+    let eth = HealthLeg(symbol: "ETH", amount: 10, priceUSD: 2000, liquidationThreshold: d("0.8"))
+    let rep = LoanHealthReport(id: "L1", name: "Aave Ethereum",
+        status: .read(reported: d("1.3333"), collateral: [eth], debt: [debt], legsComplete: true, fromAPI: false), updatedAt: Date())
+    if case let .debt(hf, near) = rep.observation.kind {
+        check(hf == d("1.3333"), "observation health")
+        check(near.count == 1 && near[0].symbol == "ETH" && near[0].dropFraction > d("0.24") && near[0].dropFraction < d("0.26"), "observation carries the liquidation distance")
+    } else { check(false, "debt report is a debt observation") }
+    let failedRep = LoanHealthReport(id: "L1", name: "x", status: .unknown, updatedAt: Date())
+    check(failedRep.observation.kind == .unknown, "failed read is an unknown observation")
+    let supplyRep = LoanHealthReport(id: "L1", name: "x",
+        status: .read(reported: nil, collateral: [eth], debt: [], legsComplete: true, fromAPI: false), updatedAt: Date())
+    check(supplyRep.observation.kind == .none, "supply only has nothing to alert on")
+    let noCollateral = LoanHealthReport(id: "L1", name: "x",
+        status: .read(reported: 2, collateral: [], debt: [debt], legsComplete: true, fromAPI: false), updatedAt: Date())
+    check(noCollateral.observation.kind == .unknown, "debt with no collateral is unknown, not low or safe")
+    let api = LoanHealthReport(id: "L1", name: "x",
+        status: .read(reported: nil, collateral: [eth], debt: [], legsComplete: true, fromAPI: true), updatedAt: Date(), fullyRead: false)
+    check(api.observation.kind == .unknown, "API fallback with no debt is unknown")
+}
+
+// Persistence: settings and state survive a relaunch, and a second run does not repeat.
+do {
+    let name = "argus.alerts.test.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: name)!
+    check(LoanAlertStorage.process([debtObs(hf: d("1.1"))], defaults: defaults).isEmpty, "nothing enabled, nothing posted")
+    var s = LoanAlertSettings(); s.healthEnabled = true; s.healthThreshold = d("1.8")
+    LoanAlertStorage.saveSettings(s, defaults)
+    check(LoanAlertStorage.loadSettings(defaults) == s, "settings round trip")
+    check(LoanAlertStorage.process([debtObs(hf: d("1.7"))], defaults: defaults).count == 1, "first low read posts")
+    check(LoanAlertStorage.process([debtObs(hf: d("1.7"))], defaults: defaults).isEmpty, "second run does not repeat (state persisted)")
+    check(LoanAlertStorage.loadState(defaults).loans["L1"]?.healthFired == true, "fired state persisted")
+    check(LoanAlertStorage.process([debtObs(hf: d("1.95"))], defaults: defaults).isEmpty, "recovery is quiet")
+    check(LoanAlertStorage.process([debtObs(hf: d("1.7"))], defaults: defaults).count == 1, "re-armed after recovery")
+    defaults.removePersistentDomain(forName: name)
+}
+check(!AlertMessage(id: "x", title: LoanAlertRules.proximityBody("Aave", prox(d("0.1"))), body: "").title.contains("\u{2014}"), "no em dash in proximity copy")
+
 // No em dash in any copy.
 let copy = [
     LoanHealthText.liquidationLine(symbol: "ETH", .notReachable),

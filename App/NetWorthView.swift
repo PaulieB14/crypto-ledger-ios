@@ -145,7 +145,10 @@ struct NetWorthView: View {
                 SettingsView(onClearAll: { store.clearAll() },
                              hasData: store.snapshot != nil,
                              ledgerEntries: { store.exportLedger() },
-                             onRestoreLedger: { store.restoreLedger($0) })
+                             onRestoreLedger: { store.restoreLedger($0) },
+                             alerts: alerts,
+                             heldAssets: Array(Set((store.snapshot?.positions ?? []).filter { !$0.isLiability }.map(\.assetID))).sorted(),
+                             spot: catalog.spotMap)
             }
             .task {
                 alerts.load()

@@ -9,6 +9,7 @@ struct AddAlertView: View {
 
     @State private var direction: PriceAlert.Direction = .above
     @State private var targetText = ""
+    @State private var rearms = true
 
     private var target: Decimal? {
         UserNumber.decimal(targetText)
@@ -38,6 +39,8 @@ struct AddAlertView: View {
                             Text("USD").font(.caption).foregroundStyle(.secondary)
                         }
                     }
+
+                    Toggle("Alert again after it recovers", isOn: $rearms)
                 } header: {
                     Text("Notify me when \(assetID) \(direction.conditionVerb) my target")
                 } footer: {
@@ -50,7 +53,7 @@ struct AddAlertView: View {
                         if let p = currentPrice {
                             Text("\(assetID) is \(p.formatted(.currency(code: "USD"))) right now.")
                         }
-                        Text("Argus checks this in the background — iOS schedules those checks, so a notification arrives shortly after the move rather than the instant it happens — and again whenever you open the app.")
+                        Text("Checked periodically when iOS allows, not instant. Open Argus for the latest.")
                     }
                 }
 
@@ -71,7 +74,7 @@ struct AddAlertView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add") {
                         guard let t = target else { return }
-                        onSave(PriceAlert(assetID: assetID, targetUSD: t, direction: direction))
+                        onSave(PriceAlert(assetID: assetID, targetUSD: t, direction: direction, rearms: rearms))
                         dismiss()
                     }
                     .fontWeight(.semibold)
