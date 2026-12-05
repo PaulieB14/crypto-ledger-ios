@@ -4,40 +4,6 @@ import Observation
 import UserNotifications
 #endif
 
-/// A user-set price threshold. When a coin's live price crosses it, Argus posts
-/// a local notification. One-shot by design: it deactivates after firing so you
-/// aren't pinged repeatedly on the same move — re-enable it to arm again.
-struct PriceAlert: Identifiable, Codable, Hashable {
-    enum Direction: String, Codable, CaseIterable, Identifiable {
-        case above, below
-        var id: String { rawValue }
-        var label: String { self == .above ? "Rises above" : "Falls below" }
-        var icon: String { self == .above ? "arrow.up.right" : "arrow.down.right" }
-        /// Past tense, for the notification announcing that it happened:
-        /// "BTC rose above $85,911".
-        var verb: String { self == .above ? "rose above" : "fell below" }
-        /// Present tense, for the setup screen describing what will happen:
-        /// "Notify me when BTC rises above my target". The past-tense form was
-        /// being reused here and read as a bug in a screenshot.
-        var conditionVerb: String { self == .above ? "rises above" : "falls below" }
-    }
-
-    var id: UUID = UUID()
-    var assetID: String
-    var targetUSD: Decimal
-    var direction: Direction
-    var isActive: Bool = true
-    var createdAt: Date = Date()
-    var lastTriggeredAt: Date?
-
-    func isCrossed(by price: Decimal) -> Bool {
-        switch direction {
-        case .above: price >= targetUSD
-        case .below: price <= targetUSD
-        }
-    }
-}
-
 /// Local JSON persistence for alerts, alongside `LedgerStore`.
 enum AlertPersistence {
     private static var fileURL: URL? {
@@ -98,26 +64,29 @@ final class AlertStore {
     func setActive(_ alert: PriceAlert, _ active: Bool) {
         guard let i = alerts.firstIndex(where: { $0.id == alert.id }) else { return }
         alerts[i].isActive = active
-        if active { alerts[i].lastTriggeredAt = nil }
+        if active { alerts[i].lastTriggeredAt = nil; alerts[i].triggered = nil }
         AlertPersistence.save(alerts)
         if active { Task { await requestPermission() } }
     }
 
-    /// Compare live prices to every armed alert; fire and deactivate the ones
-    /// that have crossed. Called after each foreground price refresh.
+    /// Compare live prices to every armed alert and fire the ones that crossed.
+    /// One-shot alerts switch off; re-arming alerts wait for a 2% recovery.
+    /// Called after each foreground price refresh.
     func evaluate(spot: [String: Decimal]) {
         guard !alerts.isEmpty else { return }
         var changed = false
         for i in alerts.indices where alerts[i].isActive {
-            guard let price = spot[alerts[i].assetID], price > 0,
-                  alerts[i].isCrossed(by: price) else { continue }
-            Notifier.fire(alerts[i], price: price)
-            alerts[i].isActive = false
-            alerts[i].lastTriggeredAt = Date()
-            changed = true
+            let price = AlertPriceLookup.price(for: alerts[i].assetID, in: spot)
+            let result = PriceAlertRules.step(alerts[i], price: price)
+            if result.alert != alerts[i] { alerts[i] = result.alert; changed = true }
+            if result.fire, let price { Notifier.fire(alerts[i], price: price) }
         }
         if changed { AlertPersistence.save(alerts) }
     }
+
+    /// Ask for notification permission. Called only when the user first turns
+    /// an alert on, never at launch.
+    func ensurePermission() async { await requestPermission() }
 
     func refreshPermission() async {
         #if os(iOS)
@@ -153,10 +122,23 @@ enum Notifier {
         let content = UNMutableNotificationContent()
         content.title = "\(alert.assetID) \(alert.direction == .above ? "is up 📈" : "is down 📉")"
         content.body = "\(alert.assetID) \(alert.direction.verb) "
-            + money(alert.targetUSD) + " — now " + money(price) + "."
+            + money(alert.targetUSD) + ", now " + money(price) + "."
         content.sound = .default
         let req = UNNotificationRequest(identifier: alert.id.uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().add(req)
+        #endif
+    }
+
+    /// Posts a loan alert. The identifier is stable per kind, so a repeat
+    /// replaces the earlier notification instead of stacking.
+    static func fire(_ message: AlertMessage) {
+        #if os(iOS)
+        let content = UNMutableNotificationContent()
+        content.title = message.title
+        content.body = message.body
+        content.sound = .default
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: message.id, content: content, trigger: nil))
         #endif
     }
 
@@ -174,23 +156,53 @@ enum PriceAlertChecker {
         var alerts = AlertPersistence.load()
         guard alerts.contains(where: \.isActive) else { return 0 }
 
-        // A background refresh that can't reach CoinGecko simply does nothing —
-        // iOS will hand us another opportunity shortly.
-        let markets = (try? await CoinGecko.topMarkets()) ?? []
+        // A background refresh that can't reach a price source does nothing.
+        // iOS will hand us another opportunity later. Only the larger coins are
+        // covered here; others are checked when the app is open.
+        var markets = (try? await CoinGecko.topMarkets()) ?? []
+        if markets.isEmpty { markets = (try? await Coinpaprika.topMarkets()) ?? [] }
         guard !markets.isEmpty else { return 0 }
         var spot: [String: Decimal] = [:]
         for m in markets where spot[m.symbol] == nil { spot[m.symbol] = m.priceUSD }
 
         var fired = 0
+        var changed = false
         for i in alerts.indices where alerts[i].isActive {
-            guard let price = spot[alerts[i].assetID], price > 0,
-                  alerts[i].isCrossed(by: price) else { continue }
-            Notifier.fire(alerts[i], price: price)
-            alerts[i].isActive = false
-            alerts[i].lastTriggeredAt = Date()
-            fired += 1
+            let price = AlertPriceLookup.price(for: alerts[i].assetID, in: spot)
+            let result = PriceAlertRules.step(alerts[i], price: price)
+            if result.alert != alerts[i] { alerts[i] = result.alert; changed = true }
+            if result.fire, let price {
+                Notifier.fire(alerts[i], price: price)
+                fired += 1
+            }
         }
-        if fired > 0 { AlertPersistence.save(alerts) }
+        if changed { AlertPersistence.save(alerts) }
         return fired
+    }
+}
+
+/// Loan alerts: health factor, liquidation proximity and the optional
+/// "couldn't check" notice. Uses the same loan states as the screen, so a
+/// failed read is unknown, never safe and never low.
+enum LoanAlertChecker {
+
+    /// Foreground: evaluate the reports a refresh just produced.
+    static func process(reports: [LoanHealthReport], closed: Set<String> = []) {
+        let messages = LoanAlertStorage.process(reports.map(\.observation), closed: closed)
+        messages.forEach(Notifier.fire)
+    }
+
+    /// Background: read the loans already in the ledger (read only, no
+    /// discovery sweep, nothing written to the ledger), then evaluate.
+    @discardableResult
+    static func runOnce() async -> Int {
+        guard LoanAlertStorage.loadSettings().anyEnabled else { return 0 }
+        let entries = LedgerStore.load()
+        guard !entries.isEmpty else { return 0 }
+        let read = await HoldingsRefresh.readLoanHealth(entries: entries)
+        guard read.asked else { return 0 }
+        let messages = LoanAlertStorage.process(read.reports.map(\.observation), closed: read.closed)
+        messages.forEach(Notifier.fire)
+        return messages.count
     }
 }

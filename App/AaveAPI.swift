@@ -96,6 +96,11 @@ enum AaveAPI {
         guard !collateral.isEmpty || !debt.isEmpty else { return nil }
 
         let health = debt.isEmpty ? nil : decimal(state["healthFactor"])
+        // The import hides aTokens and debt tokens so the loan is not counted
+        // twice. The chain read normally supplies them; on this path the API
+        // does, from the reserve behind each leg.
+        let receipts = await receiptTokens(market: market, id: id, underlyings: (collateral + debt).map(\.underlying))
+        Lending.rememberReceiptTokens(receipts, chain: market.chain.rawValue)
         note("chain read failed for \(market.protocolName) \(market.chain.rawValue); using Aave API")
         return Lending.Position(
             protocolName: market.protocolName,
@@ -107,11 +112,20 @@ enum AaveAPI {
             collateralUSD: decimal(state["totalCollateralBase"]) ?? 0,
             debtUSD: decimal(state["totalDebtBase"]) ?? 0,
             healthFactor: health,
-            representedTokens: [],
+            representedTokens: receipts,
             // Not a chain read. A refresh may update amounts from it but must
             // never drop a leg because the API left it out.
             fullyRead: false,
             source: .aaveAPI)
+    }
+
+    /// aToken and debt token addresses for the reserves behind these legs.
+    /// Empty when the API does not answer; the position is still returned, and
+    /// the cached list from earlier reads (if any) still hides its receipts.
+    private static func receiptTokens(market: Lending.Market, id: Int, underlyings: [String]) async -> [String] {
+        guard let query = AaveReserveTokens.query(underlyings: underlyings),
+              let data = await post(query: query, variables: ["m": market.pool, "c": id]) else { return [] }
+        return AaveReserveTokens.parse(data)
     }
 
     // MARK: - Cross-check

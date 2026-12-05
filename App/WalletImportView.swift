@@ -414,7 +414,7 @@ struct WalletImportView: View {
             var merged: [String: WalletHolding] = [:]
             var priceByID: [String: Decimal] = [:]
             var unpriced = 0
-            for h in scan.holdings where !blocked.contains(Lending.receiptKey(chain: h.chain, contract: h.contract)) {
+            for h in scan.holdings where !ReceiptTokenStore.isBlocked(chain: h.chain, contract: h.contract, in: blocked) {
                 // Identity + price, in priority order:
                 //  1. DefiLlama, addressed by (chain, contract) and filtered on
                 //     its own confidence score. Addressing by contract means a
@@ -463,7 +463,7 @@ struct WalletImportView: View {
                     let bv = (byHoldingID[b.id] ?? 0) * b.quantity
                     return av == bv ? a.symbol < b.symbol : av > bv
                   }
-                : scan.holdings.filter { !blocked.contains($0.contract.lowercased()) }
+                : scan.holdings.filter { !ReceiptTokenStore.isBlocked(chain: $0.chain, contract: $0.contract, in: blocked) }
             priced = usable
             selected = Set(usable.map(\.id)).union(staking.map(stakeKey)).union(loans.map(loanKey))
             // "Nothing found" must account for STAKED positions too. Keyed on

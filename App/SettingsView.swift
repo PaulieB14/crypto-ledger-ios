@@ -33,6 +33,10 @@ struct SettingsView: View {
     /// The on-device entry file. Not the CSV trade importer.
     var ledgerEntries: () -> [LedgerEntry] = { [] }
     var onRestoreLedger: ([LedgerEntry]) -> Void = { _ in }
+    /// Alerts screen inputs. Nil hides the row (previews).
+    var alerts: AlertStore?
+    var heldAssets: [String] = []
+    var spot: [String: Decimal] = [:]
 
     @State private var confirmingClear = false
     #if os(iOS)
@@ -82,6 +86,18 @@ struct SettingsView: View {
                     Text("Small balances")
                 } footer: {
                     Text("Off until you choose a cutoff. Hidden rows stay in your net worth. A holding with no price stays listed.")
+                }
+
+                if let alerts {
+                    Section {
+                        NavigationLink {
+                            AlertsView(alerts: alerts, heldAssets: heldAssets, spot: spot)
+                        } label: {
+                            Label("Alerts", systemImage: "bell")
+                        }
+                    } footer: {
+                        Text("Health factor, liquidation and price alerts. Off until you turn them on.")
+                    }
                 }
 
                 AppLockSettingsSection()

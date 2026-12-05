@@ -324,6 +324,7 @@ extension HoldingsRefresh {
         var updates: [LendingRefreshUpdate] = []
         var found: [Lending.Position] = []
         var health: [LoanHealthReport] = []
+        var closed = Set<String>()
         let now = Date()
         for address in addresses {
             let wallet = LendingAccountKey.normalizedWallet(address)
@@ -370,12 +371,13 @@ extension HoldingsRefresh {
                 let proto = String(parts[0])
                 health.append(LoanHealthReport(
                     id: LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet),
-                    name: "\(proto) \(chain.label)", status: .unknown, updatedAt: now))
+                    name: "\(proto) \(chain.label)", status: .unknown, updatedAt: now, protocolName: proto))
             }
             for key in mine where scan.answered.contains(key) && !seen.contains(key) {
                 let parts = key.split(separator: ":")
                 guard parts.count == 2, let chain = WalletChain(rawValue: String(parts[1])) else { continue }
                 let proto = String(parts[0])
+                closed.insert(LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet))
                 updates.append(LendingRefreshUpdate(
                     accountID: LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet),
                     legacyAccountID: LendingAccountKey.legacyAccountID(protocolName: proto, chainLabel: chain.label),
@@ -386,12 +388,67 @@ extension HoldingsRefresh {
 
         guard !updates.isEmpty else {
             return LendingRefresh(result: Result(entries: entries, changed: symbolRewrites), newLoans: found,
-                                  health: health, readAny: !addresses.isEmpty)
+                                  health: health, readAny: !addresses.isEmpty, closed: closed)
         }
         let reconciled = LendingReconciler.reconcile(entries: entries, updates: updates)
         Self.recordSeenLegs(accounts: updates.map(\.accountID), entries: reconciled.entries)
         return LendingRefresh(result: Result(entries: reconciled.entries, changed: symbolRewrites + reconciled.changed),
-                              newLoans: found, health: health, readAny: true)
+                              newLoans: found, health: health, readAny: true, closed: closed)
+    }
+
+    /// What a read-only health check found.
+    struct LoanHealthRead: Sendable {
+        var reports: [LoanHealthReport] = []
+        /// Loans whose market answered with no position (repaid).
+        var closed: Set<String> = []
+        /// False when there was nothing to ask.
+        var asked = false
+    }
+
+    /// Read the health of loans already in the ledger, for the background alert
+    /// check. Unlike `reconcileLending` it never sweeps for new loans, never
+    /// rewrites the ledger and never records seen legs, so a background run
+    /// cannot hide anything from the foreground refresh.
+    static func readLoanHealth(entries: [LedgerEntry]) async -> LoanHealthRead {
+        let addresses = watchedAddresses
+        guard !addresses.isEmpty else { return LoanHealthRead() }
+        var known: [String: Set<String>] = [:]
+        for id in Set(entries.map(\.accountID)) {
+            guard let (proto, chain, wallet) = LendingAccountKey.parse(id),
+                  let c = WalletChain.allCases.first(where: { $0.label == chain }) else { continue }
+            known[wallet, default: []].insert(Lending.scopeKey(proto, c))
+        }
+        let accounts = Set(entries.map(\.accountID))
+        var out = LoanHealthRead()
+        let now = Date()
+        for address in addresses {
+            let wallet = LendingAccountKey.normalizedWallet(address)
+            let mine = known[wallet] ?? []
+            guard !mine.isEmpty else { continue }
+            out.asked = true
+            let scan = await Lending.scan(address: address, chains: Array(WalletChain.allCases), only: mine)
+            var seen = Set<String>()
+            for position in scan.positions {
+                seen.insert(Lending.scopeKey(position.protocolName, WalletChain(rawValue: position.chain) ?? .ethereum))
+                guard accounts.contains(position.accountLabel) || accounts.contains(position.legacyAccountLabel),
+                      let report = healthReport(position, at: now) else { continue }
+                out.reports.append(report)
+            }
+            for key in mine where !seen.contains(key) {
+                let parts = key.split(separator: ":")
+                guard parts.count == 2, let chain = WalletChain(rawValue: String(parts[1])),
+                      ["Aave", "Spark"].contains(String(parts[0])) else { continue }
+                let proto = String(parts[0])
+                let id = LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet)
+                if scan.failed.contains(key) {
+                    out.reports.append(LoanHealthReport(id: id, name: "\(proto) \(chain.label)",
+                                                        status: .unknown, updatedAt: now, protocolName: proto))
+                } else if scan.answered.contains(key) {
+                    out.closed.insert(id)
+                }
+            }
+        }
+        return out
     }
 
     struct LendingRefresh: Sendable {
@@ -403,6 +460,8 @@ extension HoldingsRefresh {
         var health: [LoanHealthReport] = []
         /// False when no wallet is watched, so the caller keeps the last card.
         var readAny: Bool = false
+        /// Loans in the ledger whose market answered with nothing: repaid.
+        var closed: Set<String> = []
     }
 
     // MARK: - Legs added after import
@@ -449,25 +508,24 @@ extension HoldingsRefresh {
         seenLegs = all
     }
 
-    /// Health card input for one Aave or Spark position. Nil for other protocols.
+    /// Health card input for one lending position. Nil for protocols without a
+    /// health card yet (see `LoanProtocolSupport`).
     static func healthReport(_ p: Lending.Position, at date: Date) -> LoanHealthReport? {
-        guard ["Aave", "Spark"].contains(p.protocolName) else { return nil }
+        guard LoanProtocolSupport.supportsHealthCard(p.protocolName) else { return nil }
         let collateral = p.collateral.map {
             HealthLeg(symbol: $0.symbol, amount: $0.amount, priceUSD: $0.unitPriceUSD,
                       liquidationThreshold: $0.liquidationThreshold, usedAsCollateral: $0.usedAsCollateral)
         }
         let debt = p.debt.map { HealthLeg(symbol: $0.symbol, amount: $0.amount, priceUSD: $0.unitPriceUSD) }
-        // A chain read with debt always carries a health factor. Missing one
-        // here means the word did not decode, so the loan is unknown.
-        if !debt.isEmpty && p.healthFactor == nil {
-            return LoanHealthReport(id: p.accountLabel, name: p.legacyAccountLabel, status: .unknown, updatedAt: date)
-        }
-        let complete = p.source == .aaveAPI || p.fullyRead
+        // The state (debt, supply only, hidden, unknown) is decided from these
+        // facts by `LoanClassifier`, the same way for every protocol.
+        let chainRead = p.source == .onchain && p.fullyRead
         return LoanHealthReport(
             id: p.accountLabel, name: p.legacyAccountLabel,
             status: .read(reported: p.healthFactor, collateral: collateral, debt: debt,
-                          legsComplete: complete, fromAPI: p.source == .aaveAPI),
-            updatedAt: date)
+                          legsComplete: p.source == .aaveAPI || p.fullyRead, fromAPI: p.source == .aaveAPI),
+            updatedAt: date, protocolName: p.protocolName,
+            collateralUSD: p.collateralUSD, debtUSD: p.debtUSD, fullyRead: chainRead)
     }
 
     static let loanSweepInterval: TimeInterval = 30 * 24 * 3600

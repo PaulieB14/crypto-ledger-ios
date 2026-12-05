@@ -69,7 +69,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         scheduleNextCheck()  // chain the next opportunity before we might expire
         let work = Task {
             await PriceAlertChecker.runOnce()
-            task.setTaskCompleted(success: true)
+            if !Task.isCancelled { await LoanAlertChecker.runOnce() }
+            task.setTaskCompleted(success: !Task.isCancelled)
         }
         task.expirationHandler = { work.cancel() }
     }

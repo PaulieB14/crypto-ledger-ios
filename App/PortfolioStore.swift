@@ -244,11 +244,17 @@ final class PortfolioStore {
         if lending.readAny {
             // Unknown first (it needs a look), then riskiest, then loans with no debt.
             func rank(_ r: LoanHealthReport) -> Decimal {
-                guard r.isKnown else { return -1 }
-                return r.healthFactor ?? Decimal(Int.max)
+                switch r.state {
+                case .unknown: return -1
+                case .hasDebt: return r.healthFactor ?? 0
+                case .supplyOnly: return Decimal(Int.max)
+                case .hidden: return Decimal(Int.max)
+                }
             }
             loanHealth = lending.health.sorted { rank($0) < rank($1) }
             publishLoanHealth()
+            // Local alerts, if the user turned any on. Same states as the screen.
+            LoanAlertChecker.process(reports: lending.health, closed: lending.closed)
         }
         if !loans.isEmpty {
             manualEntries = loans.entries
@@ -279,7 +285,10 @@ final class PortfolioStore {
 
     /// Hand the lowest health factor to the widget through the App Group.
     private func publishLoanHealth() {
-        LoanHealthSnapshot(loans: loanHealth.map(\.snapshotLoan), updatedAt: Date()).save()
+        LoanHealthSnapshot(
+            loans: loanHealth.compactMap(\.snapshotLoan),
+            updatedAt: Date(),
+            supplyOnly: loanHealth.filter { $0.suppliedUSD != nil }.count).save()
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
         #endif
