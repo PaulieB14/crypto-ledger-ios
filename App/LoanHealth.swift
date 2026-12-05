@@ -209,6 +209,22 @@ enum LoanHealthText {
         }
     }
 
+    /// "Aave Arbitrum: $1,240 supplied, no debt".
+    static func supplyOnlyLine(name: String, suppliedUSD: Decimal, locale: Locale = .current) -> String {
+        "\(name): \(dollars(suppliedUSD, locale: locale)) supplied, no debt"
+    }
+
+    /// Plain words for an unknown state. Never says "no debt".
+    static func unknownLine(_ reason: LoanState.Reason?) -> String {
+        switch reason {
+        case .partialRead: "Only part of this loan could be read, so its state is unknown."
+        case .noCollateral: "This loan shows debt with no collateral behind it, so its health is unknown."
+        case .noHealthFactor: "The protocol gave no usable health factor, so health is unknown."
+        case .unpriced: "A price is missing for this loan, so its health is unknown."
+        case .readFailed, .none: "The last read of this loan failed, so its health is unknown."
+        }
+    }
+
     /// "Repay $4,210 to get back to 2.0".
     static func repayLine(_ amount: Decimal?, target: Decimal = 2, locale: Locale = .current) -> String {
         let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
@@ -222,15 +238,22 @@ enum LoanHealthText {
 
 /// What the widget shows. Written by the app to the shared App Group after
 /// each refresh; read by the widget extension.
+///
+/// `loans` holds only positions that matter to a health number: loans with
+/// debt, and loans whose state is unknown. A supply-only position has no
+/// health factor and is counted in `supplyOnly` instead, so it can neither
+/// lower the lowest value nor make the widget look like it has loans to watch.
 struct LoanHealthSnapshot: Codable, Equatable, Sendable {
     struct Loan: Codable, Equatable, Sendable {
         var name: String
-        /// Nil when the read failed or the loan has no debt.
+        /// Nil when the read is unknown.
         var healthFactor: Decimal?
         var known: Bool
     }
     var loans: [Loan]
     var updatedAt: Date
+    /// Supply-only positions seen. Optional so older saved snapshots decode.
+    var supplyOnly: Int? = nil
 
     /// Lowest known health factor across loans with debt.
     var lowest: Decimal? {
@@ -252,6 +275,102 @@ struct LoanHealthSnapshot: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Loan state (shared by every lending protocol)
+
+/// What the app should show for one lending position. Aave and Spark feed this
+/// today. Morpho, Fluid and Compound plug in by producing `LoanFacts` from
+/// their position and being listed in `LoanProtocolSupport`.
+enum LoanState: Equatable, Sendable {
+    /// Debt is open. Full health card.
+    case hasDebt
+    /// Collateral supplied, no debt. A compact row with the supplied value.
+    case supplyOnly(suppliedUSD: Decimal)
+    /// Nothing worth a row: no legs, or dust.
+    case hidden
+    /// The read failed, was partial, or the numbers cannot be trusted. Never
+    /// rendered as "no debt" or as a safe health factor.
+    case unknown(Reason)
+
+    enum Reason: String, Equatable, Sendable {
+        case readFailed
+        case partialRead
+        case noCollateral    // debt with nothing backing it: bad data
+        case noHealthFactor  // debt, but the protocol gave no usable health factor
+        case unpriced        // a value that decides the state could not be priced
+    }
+}
+
+/// Protocol-agnostic input to `LoanClassifier`.
+struct LoanFacts: Sendable {
+    var protocolName: String
+    /// False when the market did not answer.
+    var readOK: Bool
+    /// True only when every reserve answered.
+    var fullyRead: Bool
+    var collateral: [HealthLeg]
+    var debt: [HealthLeg]
+    /// The protocol's own health factor.
+    var reportedHealth: Decimal?
+    /// Protocol totals, used only when a leg has no price.
+    var collateralUSD: Decimal?
+    var debtUSD: Decimal?
+}
+
+/// Which protocols get a health card and what-if tools. Add a name here when
+/// its reader supplies a trustworthy health factor.
+enum LoanProtocolSupport {
+    static let healthCard: Set<String> = ["Aave", "Spark"]
+    static func supportsHealthCard(_ protocolName: String) -> Bool { healthCard.contains(protocolName) }
+}
+
+enum LoanClassifier {
+
+    /// Supplied value below this is dust and gets no row.
+    static let dustSupplyUSD = Decimal(1)
+    /// Debt below this is dust. A sub-cent leftover is not a loan to watch.
+    static let dustDebtUSD = Decimal(string: "0.01")!
+
+    static func classify(_ f: LoanFacts) -> LoanState {
+        guard f.readOK else { return .unknown(.readFailed) }
+
+        let debtLegs = f.debt.filter { $0.amount > 0 }
+        let collateralLegs = f.collateral.filter { $0.amount > 0 }
+
+        // Value of debt: priced legs, else the protocol's total.
+        var debtValue: Decimal? = debtLegs.isEmpty ? nil : LoanMath.debtValue(debtLegs)
+        if debtValue == nil, let total = f.debtUSD, total > 0 { debtValue = total }
+        let debtPresent = !debtLegs.isEmpty || (f.debtUSD ?? 0) > 0
+
+        if debtPresent {
+            if let v = debtValue, v < dustDebtUSD {
+                // Dust debt, treated as none below.
+            } else {
+                // Debt we cannot value is not "safe".
+                guard debtValue != nil else { return .unknown(.unpriced) }
+                let backed = collateralLegs.contains { $0.usedAsCollateral } || (f.collateralUSD ?? 0) > 0
+                guard backed else { return .unknown(.noCollateral) }
+                guard let hf = f.reportedHealth, hf > 0 else { return .unknown(.noHealthFactor) }
+                return .hasDebt
+            }
+        }
+
+        // No debt. Only a complete read can say so.
+        guard f.fullyRead else { return .unknown(.partialRead) }
+
+        var supplied: Decimal = 0
+        if !collateralLegs.isEmpty {
+            if collateralLegs.allSatisfy({ $0.priceUSD != nil }) {
+                supplied = collateralLegs.reduce(Decimal(0)) { $0 + $1.amount * ($1.priceUSD ?? 0) }
+            } else if let total = f.collateralUSD, total > 0 {
+                supplied = total
+            } else {
+                return .unknown(.unpriced)
+            }
+        }
+        return supplied < dustSupplyUSD ? .hidden : .supplyOnly(suppliedUSD: supplied)
+    }
+}
+
 // MARK: - One loan, as the health card sees it
 
 struct LoanHealthReport: Identifiable, Hashable, Sendable {
@@ -270,20 +389,46 @@ struct LoanHealthReport: Identifiable, Hashable, Sendable {
     var name: String
     var status: Status
     var updatedAt: Date
+    var protocolName: String = "Aave"
+    /// Protocol totals, a fallback when a leg has no price.
+    var collateralUSD: Decimal? = nil
+    var debtUSD: Decimal? = nil
+    /// True only for a complete chain read. The Aave API fallback is not one,
+    /// so it can never support a "no debt" claim. (`legsComplete` inside
+    /// `status` is a different question: whether per-asset math may run.)
+    var fullyRead: Bool = true
 
+    /// What to show. Everything else on the report is derived from this, so
+    /// the card, the compact row and the widget cannot disagree.
+    var state: LoanState {
+        guard case let .read(reported, collateral, debt, _, _) = status else { return .unknown(.readFailed) }
+        return LoanClassifier.classify(LoanFacts(
+            protocolName: protocolName, readOK: true, fullyRead: fullyRead,
+            collateral: collateral, debt: debt, reportedHealth: reported,
+            collateralUSD: collateralUSD, debtUSD: debtUSD))
+    }
+
+    /// The protocol's health factor, only for a position with debt.
     var healthFactor: Decimal? {
-        if case let .read(reported, _, _, _, _) = status { return reported }
-        return nil
+        guard state == .hasDebt, case let .read(reported, _, _, _, _) = status else { return nil }
+        return reported
     }
 
     var isKnown: Bool {
-        if case .read = status { return true }
-        return false
+        if case .unknown = state { return false }
+        return true
     }
 
-    var hasDebt: Bool {
-        if case let .read(_, _, debt, _, _) = status { return debt.contains { $0.amount > 0 } }
-        return false
+    var hasDebt: Bool { state == .hasDebt }
+
+    var suppliedUSD: Decimal? {
+        if case let .supplyOnly(usd) = state { return usd }
+        return nil
+    }
+
+    var unknownReason: LoanState.Reason? {
+        if case let .unknown(reason) = state { return reason }
+        return nil
     }
 
     var band: HealthBand { HealthBand(healthFactor: healthFactor) }
@@ -329,7 +474,13 @@ struct LoanHealthReport: Identifiable, Hashable, Sendable {
         return LoanMath.repayToReach(target, collateral: collateral, debt: debt, calibration: k)
     }
 
-    var snapshotLoan: LoanHealthSnapshot.Loan {
-        .init(name: name, healthFactor: healthFactor, known: isKnown && (healthFactor != nil || !hasDebt))
+    /// The widget's view of this loan. Nil for supply-only and hidden
+    /// positions: they have no health factor to watch.
+    var snapshotLoan: LoanHealthSnapshot.Loan? {
+        switch state {
+        case .hasDebt: .init(name: name, healthFactor: healthFactor, known: true)
+        case .unknown: .init(name: name, healthFactor: nil, known: false)
+        case .supplyOnly, .hidden: nil
+        }
     }
 }

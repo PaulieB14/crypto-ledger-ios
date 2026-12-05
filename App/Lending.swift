@@ -338,35 +338,16 @@ enum Lending {
 
     // MARK: - Receipt tokens
 
-    private static let receiptKey = "argus.loans.receiptTokens.v2"
-    private static let receiptLock = NSLock()
-
-    /// aTokens and debt tokens ever seen on a read lending position, as
-    /// `chain:contract` (lowercased). Contract addresses are chain-local, so
-    /// the same address on another chain is a different token and is not
-    /// hidden. The import hides these because they are the loan, not extra
-    /// holdings, and remembering them keeps them hidden when a later read of
-    /// the same loan fails.
-    static var knownReceiptTokens: Set<String> {
-        receiptLock.lock()
-        defer { receiptLock.unlock() }
-        return Set(UserDefaults.standard.stringArray(forKey: receiptKey) ?? [])
-    }
+    /// See `ReceiptTokenStore`: chain-scoped, serialized, and it carries the
+    /// pre-1.0.7 list forward.
+    static var knownReceiptTokens: Set<String> { ReceiptTokenStore.known() }
 
     static func receiptKey(chain: String, contract: String) -> String {
-        "\(chain.lowercased()):\(contract.lowercased())"
+        ReceiptTokenStore.scopedKey(chain: chain, contract: contract)
     }
 
-    /// Serialized: Aave and Spark markets finish concurrently, and an
-    /// unguarded read-modify-write let the last writer drop the others' tokens.
     static func rememberReceiptTokens(_ tokens: [String], chain: String) {
-        guard !tokens.isEmpty else { return }
-        receiptLock.lock()
-        defer { receiptLock.unlock() }
-        let existing = Set(UserDefaults.standard.stringArray(forKey: receiptKey) ?? [])
-        let all = existing.union(tokens.map { receiptKey(chain: chain, contract: $0) })
-        guard all != existing else { return }
-        UserDefaults.standard.set(Array(all).sorted(), forKey: receiptKey)
+        ReceiptTokenStore.remember(tokens, chain: chain)
     }
 
     // MARK: - JSON-RPC / ABI

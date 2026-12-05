@@ -370,7 +370,7 @@ extension HoldingsRefresh {
                 let proto = String(parts[0])
                 health.append(LoanHealthReport(
                     id: LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet),
-                    name: "\(proto) \(chain.label)", status: .unknown, updatedAt: now))
+                    name: "\(proto) \(chain.label)", status: .unknown, updatedAt: now, protocolName: proto))
             }
             for key in mine where scan.answered.contains(key) && !seen.contains(key) {
                 let parts = key.split(separator: ":")
@@ -449,25 +449,24 @@ extension HoldingsRefresh {
         seenLegs = all
     }
 
-    /// Health card input for one Aave or Spark position. Nil for other protocols.
+    /// Health card input for one lending position. Nil for protocols without a
+    /// health card yet (see `LoanProtocolSupport`).
     static func healthReport(_ p: Lending.Position, at date: Date) -> LoanHealthReport? {
-        guard ["Aave", "Spark"].contains(p.protocolName) else { return nil }
+        guard LoanProtocolSupport.supportsHealthCard(p.protocolName) else { return nil }
         let collateral = p.collateral.map {
             HealthLeg(symbol: $0.symbol, amount: $0.amount, priceUSD: $0.unitPriceUSD,
                       liquidationThreshold: $0.liquidationThreshold, usedAsCollateral: $0.usedAsCollateral)
         }
         let debt = p.debt.map { HealthLeg(symbol: $0.symbol, amount: $0.amount, priceUSD: $0.unitPriceUSD) }
-        // A chain read with debt always carries a health factor. Missing one
-        // here means the word did not decode, so the loan is unknown.
-        if !debt.isEmpty && p.healthFactor == nil {
-            return LoanHealthReport(id: p.accountLabel, name: p.legacyAccountLabel, status: .unknown, updatedAt: date)
-        }
-        let complete = p.source == .aaveAPI || p.fullyRead
+        // The state (debt, supply only, hidden, unknown) is decided from these
+        // facts by `LoanClassifier`, the same way for every protocol.
+        let chainRead = p.source == .onchain && p.fullyRead
         return LoanHealthReport(
             id: p.accountLabel, name: p.legacyAccountLabel,
             status: .read(reported: p.healthFactor, collateral: collateral, debt: debt,
-                          legsComplete: complete, fromAPI: p.source == .aaveAPI),
-            updatedAt: date)
+                          legsComplete: p.source == .aaveAPI || p.fullyRead, fromAPI: p.source == .aaveAPI),
+            updatedAt: date, protocolName: p.protocolName,
+            collateralUSD: p.collateralUSD, debtUSD: p.debtUSD, fullyRead: chainRead)
     }
 
     static let loanSweepInterval: TimeInterval = 30 * 24 * 3600

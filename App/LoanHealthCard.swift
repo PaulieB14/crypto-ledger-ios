@@ -31,19 +31,17 @@ struct LoanHealthCard: View {
         Card(title: report.name, systemImage: "heart.text.square") {
             VStack(alignment: .leading, spacing: 10) {
                 headline
-                switch report.status {
-                case .unknown:
-                    Text("Health unknown. The last read of this loan failed, so no number is shown.")
+                switch report.state {
+                case .hasDebt:
+                    liquidationLines
+                    Hairline()
+                    whatIf
+                case .unknown(let reason):
+                    Text(LoanHealthText.unknownLine(reason))
                         .font(.caption).foregroundStyle(Theme.inkSecondary)
-                case .read:
-                    if !report.hasDebt {
-                        Text("No debt on this loan, so nothing can be liquidated.")
-                            .font(.caption).foregroundStyle(Theme.inkSecondary)
-                    } else {
-                        liquidationLines
-                        Hairline()
-                        whatIf
-                    }
+                case .supplyOnly, .hidden:
+                    // Shown by `LoanSupplyRow` or not at all, never as a health card.
+                    EmptyView()
                 }
                 footer
             }
@@ -53,15 +51,13 @@ struct LoanHealthCard: View {
 
     private var headline: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(report.hasDebt || !report.isKnown ? LoanHealthText.healthNumber(report.healthFactor) : "No debt")
+            Text(LoanHealthText.healthNumber(report.healthFactor))
                 .font(.figure(40, .medium))
                 .monospacedDigit()
                 .foregroundStyle(report.band.color)
             VStack(alignment: .leading, spacing: 2) {
                 Text("HEALTH FACTOR").font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
-                if report.hasDebt || !report.isKnown {
-                    Text(report.band.label).font(.caption).foregroundStyle(report.band.color)
-                }
+                Text(report.band.label).font(.caption).foregroundStyle(report.band.color)
             }
             Spacer()
         }
@@ -112,5 +108,43 @@ struct LoanHealthCard: View {
             }
         }
         .font(.caption2).foregroundStyle(.tertiary)
+    }
+}
+
+/// Supply-only position: collateral supplied, nothing borrowed. One quiet line,
+/// no health number and no what-if tools.
+struct LoanSupplyRow: View {
+    let name: String
+    let suppliedUSD: Decimal
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "tray.and.arrow.down")
+                .foregroundStyle(Theme.inkSecondary)
+                .accessibilityHidden(true)
+            Text(LoanHealthText.supplyOnlyLine(name: name, suppliedUSD: suppliedUSD))
+                .font(.callout)
+                .foregroundStyle(Theme.ink)
+            Spacer()
+        }
+        .padding(.horizontal, 4)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(LoanHealthText.supplyOnlyLine(name: name, suppliedUSD: suppliedUSD))
+    }
+}
+
+/// One entry in the loan list, chosen by state.
+struct LoanStateView: View {
+    let report: LoanHealthReport
+
+    var body: some View {
+        switch report.state {
+        case .hasDebt, .unknown:
+            LoanHealthCard(report: report)
+        case .supplyOnly(let usd):
+            LoanSupplyRow(name: report.name, suppliedUSD: usd)
+        case .hidden:
+            EmptyView()
+        }
     }
 }

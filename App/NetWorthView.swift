@@ -260,7 +260,7 @@ struct NetWorthView: View {
                 MarketCycleCard()
 
                 ForEach(store.loanHealth) { report in
-                    LoanHealthCard(report: report)
+                    LoanStateView(report: report)
                 }
 
                 if !store.newLoans.isEmpty {

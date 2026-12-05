@@ -50,22 +50,29 @@ private struct Summary {
     let updated: String
 
     init(_ snapshot: LoanHealthSnapshot?) {
-        guard let snapshot, !snapshot.loans.isEmpty else {
+        guard let snapshot else {
             number = "unknown"; band = .unknown
             caption = "Open Argus to load your loans"; updated = ""
+            return
+        }
+        updated = "Updated " + snapshot.updatedAt.formatted(date: .omitted, time: .shortened)
+        // No loan with debt and nothing unknown: a plain statement, not a
+        // health number. Supply-only positions never reach `loans`.
+        if snapshot.loans.isEmpty {
+            number = "No debt"; band = .unknown
+            caption = (snapshot.supplyOnly ?? 0) > 0 ? "Supply only, nothing borrowed" : "No loans tracked"
             return
         }
         let lowest = snapshot.lowest
         number = LoanHealthText.healthNumber(lowest)
         band = HealthBand(healthFactor: lowest)
         if lowest == nil {
-            caption = snapshot.unknownCount > 0 ? "Read failed" : "No debt"
+            caption = "Read failed"
         } else if snapshot.unknownCount > 0 {
             caption = "\(snapshot.unknownCount) loan unknown"
         } else {
             caption = snapshot.loans.count == 1 ? (snapshot.loans.first?.name ?? "") : "Lowest of \(snapshot.loans.count) loans"
         }
-        updated = "Updated " + snapshot.updatedAt.formatted(date: .omitted, time: .shortened)
     }
 }
 
@@ -81,7 +88,7 @@ struct HealthWidgetView: View {
                 AccessoryWidgetBackground()
                 VStack(spacing: 0) {
                     Text("HF").font(.system(size: 9, weight: .semibold))
-                    Text(s.band == .unknown ? "?" : s.number)
+                    Text(s.number == "No debt" ? "none" : (s.band == .unknown ? "?" : s.number))
                         .font(.system(size: 15, weight: .bold)).monospacedDigit()
                         .minimumScaleFactor(0.6)
                 }
