@@ -1,7 +1,7 @@
 import SwiftUI
 import LedgerCore
 
-/// Tap-through detail for one holding — logo, live price, your position, and a
+/// Tap-through detail for one holding. logo, live price, your position, and a
 /// per-coin news feed (Stocks-app style).
 struct HoldingDetailView: View {
     let position: Position
@@ -13,6 +13,7 @@ struct HoldingDetailView: View {
     var coinID: String?
     var alerts: AlertStore
     var store: PortfolioStore
+    var privacyHidden: Bool = false
 
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
@@ -26,7 +27,7 @@ struct HoldingDetailView: View {
     @ScaledMetric(relativeTo: .title) private var spotSize: CGFloat = 30
 
     /// Windows offered under the price chart. CoinGecko returns hourly points
-    /// for all three of these, not daily — see chartPoints, which thins them.
+    /// for all three of these, not daily. see chartPoints, which thins them.
     enum PriceRange: Int, CaseIterable, Identifiable {
         case week = 7, month = 30, quarter = 90
         var id: Int { rawValue }
@@ -88,7 +89,7 @@ struct HoldingDetailView: View {
             loadingNews = false
         }
         // Must live on a view that ALWAYS renders. It was attached to the price
-        // card itself, inside `if loadingHistory || history.count >= 2` — which
+        // card itself, inside `if loadingHistory || history.count >= 2`. which
         // is false on first render, so the card never appeared, so the task
         // never ran, so the state that would have made it appear was never
         // produced. The chart could not load, ever. Gating a view on state that
@@ -125,7 +126,7 @@ struct HoldingDetailView: View {
     /// line charts reads as two different apps. PricePoint and NetWorthPoint
     /// are both (date, value), so the mapping is the whole adapter.
     ///
-    /// Hidden entirely when there is no history — for a coin the catalogue
+    /// Hidden entirely when there is no history. for a coin the catalogue
     /// cannot resolve, or when CoinGecko is rate-limiting. An empty frame that
     /// says "chart unavailable" is worse than a screen that never promised one.
     @ViewBuilder
@@ -156,7 +157,7 @@ struct HoldingDetailView: View {
     /// actually use.
     ///
     /// CoinGecko's window is not daily despite what the API docs imply: under
-    /// 90 days it returns hourly points, so "90D" arrives as ~2,161 samples —
+    /// 90 days it returns hourly points, so "90D" arrives as ~2,161 samples. 
     /// about fifteen per horizontal pixel. Drawing them all costs memory and
     /// makes the scrub crosshair jitter between samples that render on the
     /// same column. Keep the first and last so the endpoints stay exact, and
@@ -238,7 +239,7 @@ struct HoldingDetailView: View {
 
     private var positionCard: some View {
         Card(title: "Your position", systemImage: "chart.pie") {
-            statRow("Holdings", "\(position.qty.formatted(.number.precision(.significantDigits(1...8)))) \(position.assetID)")
+            statRow("Holdings", "\(PrivacyMode.quantity(position.qty.formatted(.number.precision(.significantDigits(1...8))), hidden: privacyHidden)) \(position.assetID)")
             if !delegates.isEmpty {
                 let split = StakedDelegates.split(position.byAccount.map { (account: $0.accountID, qty: $0.qty) },
                                                   stakedAccounts: Set(delegates.map(\.account)))
@@ -263,16 +264,16 @@ struct HoldingDetailView: View {
             }
             Divider()
             if let v = position.marketValueUSD {
-                statRow("Market value", v.formatted(.currency(code: "USD")))
+                statRow("Market value", PrivacyMode.money(v.formatted(.currency(code: "USD")), hidden: privacyHidden))
                 Divider()
             }
-            statRow("Cost basis", position.costBasisUSD.formatted(.currency(code: "USD")))
+            statRow("Cost basis", PrivacyMode.money(position.costBasisUSD.formatted(.currency(code: "USD")), hidden: privacyHidden))
             if let u = position.unrealizedUSD {
                 Divider()
                 HStack {
                     Text("Unrealized").foregroundStyle(.secondary)
                     Spacer()
-                    Text("\(u >= 0 ? "+" : "")\(u.formatted(.currency(code: "USD")))")
+                    Text(PrivacyMode.money("\(u >= 0 ? "+" : "")\(u.formatted(.currency(code: "USD")))", hidden: privacyHidden))
                         .monospacedDigit().fontWeight(.semibold)
                         .foregroundStyle(u >= 0 ? Theme.gain : Theme.loss)
                 }
@@ -296,7 +297,7 @@ struct HoldingDetailView: View {
         let list = alerts.alerts(for: position.assetID)
         return Card(title: "Price alerts", systemImage: "bell") {
             if list.isEmpty {
-                Text("Get a notification when \(position.assetID) hits a price you care about. Argus checks in the background — iOS decides how often — and again whenever you open it.")
+                Text("Get a notification when \(position.assetID) hits a price you care about. Argus checks in the background. iOS decides how often. It also checks whenever you open the app.")
                     .font(.subheadline).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {

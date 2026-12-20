@@ -170,7 +170,7 @@ struct NetWorthChart: View {
             Image(systemName: "clock.arrow.circlepath")
                 .font(.footnote)
                 .foregroundStyle(Theme.amber)
-            Text("Tracking since \(points.first?.date ?? Date(), format: .dateTime.month().day()) — your chart fills in as prices move.")
+            Text("Tracking since \(points.first?.date ?? Date(), format: .dateTime.month().day()). Your chart fills in as prices move.")
                 .font(.editorial(15))
                 .foregroundStyle(Theme.inkSecondary)
                 .fixedSize(horizontal: false, vertical: true)

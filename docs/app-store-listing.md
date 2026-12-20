@@ -1,4 +1,4 @@
-# App Store listing draft (next version after 1.0.4)
+# App Store listing draft (1.0.8)
 
 Paste into App Store Connect. Counts are on the limit lines.
 The public support site is `docs/index.html` and `docs/privacy.html`.
@@ -11,12 +11,15 @@ Subtitle today: `Track crypto. Own your data.` One rating (5.0).
 
 Another app is named Argus Portfolio Tracker. The subtitle has to carry
 words the name does not already index (`crypto` and `tracker` are in the
-name) and has to say what that other name does not: private, and no account.
-Do not claim anything about the other app. Say what this one is.
+name). Do not claim anything about the other app. Say what this one is.
 
 Do not upload until `MARKETING_VERSION` in
-`.github/workflows/testflight.yml` is higher than 1.0.4. That train is the
-live release. Apple rejects further uploads to a closed train.
+`.github/workflows/testflight.yml` is `1.0.8`. Apple rejects further uploads
+to a closed train.
+
+The Home Screen widget is compiled in CI and is not embedded in this build.
+Do not mention widgets in the listing until the App Group portal steps in
+`docs/widget-setup.md` are done and the widget is embedded.
 
 ## Name (30)
 
@@ -27,29 +30,24 @@ link people already have.
 
 ## Subtitle (30)
 
-`Private portfolio. No account` (29)
+`Aave loans, staking & PnL` (25)
 
-Search words the name does not have: portfolio, private, account.
-The line also splits this app from a generic "portfolio tracker": no account,
-data on the phone. The live subtitle can stay only if you would rather not
-touch a line that is already approved. It does not say portfolio, and it does
-not say no account.
+Search words the name does not have: Aave, loans, staking, PnL.
 
 ## Promotional Text (170)
 
-`A private crypto portfolio with no account. Net worth and cost basis stay on your phone. Hide dust balances and open a free Bitcoin cycle dashboard.` (148)
+`Private crypto net worth with no account. True 24h and 7d gains, Aave loan health, staking, and a hide-balances mode. Everything stays on your phone.` (149)
 
 Promotional text can change without a new review. Use it the day the build
 goes live, even before the description is approved, if the timing works.
 
 ## Keywords (100)
 
-`bitcoin,ethereum,wallet,networth,cycle,halving,cost basis,price alert,holdings,defi,staking,gains` (97)
+`portfolio,defi,wallet,liquidation,health factor,cost basis,net worth,bitcoin,grt,lpt,fifo,private` (97)
 
-Comma-separated, no space after a comma. `portfolio`, `private`, and
-`account` are left out on purpose: the subtitle already indexes them.
-`crypto`, `tracker`, and `argus` are left out because the name indexes them.
-`cycle`, `halving`, and `staking` are the terms this version adds.
+Comma-separated, no space after a comma. `crypto`, `tracker`, and `argus`
+are left out because the name indexes them. `Aave`, `loans`, `staking`, and
+`PnL` are left out because the subtitle already indexes them.
 
 ## Description (4000)
 
@@ -58,17 +56,17 @@ The first three lines are what the store shows before More. Each is short
 enough to stay on one line on an iPhone. Do not paste this note.
 
 No account. Your crypto stays on your phone.
-Net worth and cost basis, across 12 chains.
-Hide dust. Open the Bitcoin cycle dashboard.
+True 24h and 7d gains. Aave health. Staking.
+Hide balances. Refresh when you open the app.
 
 SEE YOUR NET WORTH
-A chart from real price history and your own records. Cash and crypto are broken out. Gains and losses show only where they belong. The change under the total is the change in tracked value, including holdings you added. It is not a performance claim.
+A chart from real price history and your own records. Cash and crypto are broken out. Today and 7d show market gains only. Holdings you added are counted as deposits, not as profit. Pull down to refresh. Opening the app updates prices, staking, and loans, and keeps the last numbers on screen while that runs.
 
 HIDE SMALL BALANCES
 A wallet import can include dust. Hide holdings under $1, $10, $100, or an amount you choose. The list says how many are hidden. One tap shows them again. Your net worth still counts every holding. A coin with no price stays visible.
 
-MARKET CYCLE
-Open a free public Bitcoin cycle dashboard inside the app. Score from 0 to 100, 30+ indicators, days from the top, and the halving countdown. It is a reference, separate from your portfolio. Argus does not send your holdings to it.
+PRIVACY MODE
+Tap the eye to hide dollar and token amounts on the portfolio, holdings, and loans. Shake to hide is optional in Settings. Face ID or your device passcode can lock the app.
 
 ADD WHAT YOU HOLD
 - Add a holding. Type how much of a coin you own.
@@ -77,22 +75,25 @@ ADD WHAT YOU HOLD
 - Add a loan by hand, or import one.
 
 COST BASIS
-Log buys, sells, and fees. Switch FIFO, LIFO, and HIFO. The split between realized and unrealized changes. What you own does not.
+Log buys, sells, and fees. The Profit and loss card leads with total unrealized gain or loss for holdings that have an entered price, then short-term and long-term realized gains. Switch FIFO, LIFO, and HIFO. The split between realized and unrealized changes. What you own does not.
 
 STAKING AND LOANS
-StakeWise vaults, Livepeer (LPT), and The Graph (GRT) count toward net worth and stay distinct from the liquid coin. Loans from Aave, Spark, Compound, Fluid, and Morpho count as collateral minus debt, with health factor. Any other loan can be added by hand.
+StakeWise vaults, Livepeer (LPT), and The Graph (GRT) count toward net worth and stay distinct from the liquid coin. Loans from Aave, Spark, Compound, Fluid, and Morpho count as collateral minus debt. Aave and Spark loans show health factor, liquidation prices, a liquidation buffer, a price-drop slider, and calculators for repay, add collateral, and withdraw. If the chain read fails, Aave loans can fall back to Aave's public API, and the card says so. Any other loan can be added by hand.
 
 PRICES, CHARTS, ALERTS
-Live prices for the top coins, a chart on each holding (week, month, three months), and headlines for that coin. Set a price alert. The check runs on your phone. No server sees the target.
+Live prices for the top coins, a chart on each holding (week, month, three months), and headlines for that coin. Set a price alert, a loan health alert, a per-loan health floor, or an optional daily summary. The check runs on your phone. No server sees the target.
+
+MARKET CYCLE
+Open a free public Bitcoin cycle dashboard inside the app. It is a reference, separate from your portfolio. Argus does not send your holdings to it.
 
 PRIVATE BY DESIGN
-Holdings stay on this iPhone. Lock the app with Face ID or your device passcode. No account, no sign-up, no tracking, no ads. Argus fetches public market data, public headlines, and, only if you ask, public wallet balances.
+Holdings stay on this iPhone. No account, no sign-up, no tracking, no ads. Argus fetches public market data, public headlines, and, only if you ask, public wallet balances.
 
 Argus is a tracker, not an exchange. It holds no funds, places no trades, and never touches your keys.
 
 ## What's New
 
-`Hide balances under $1, $10, $100, or your own amount. Your total still includes them. Market Cycle opens a free Bitcoin cycle dashboard inside the app. Clearer type and labels.` (177)
+`Argus now refreshes when you open it and when you pull down, without blanking the last numbers. Today and 7d show market gains with deposits left out. The Profit and loss card leads with total unrealized gain or loss. Hide balances with the eye button. Aave and Spark cards add a liquidation buffer, a target health factor, and add-collateral and withdraw calculators. Alerts can use a per-loan health floor and an optional daily summary.` (438)
 
 Do not mention the rating prompt. It is a system dialog, not a feature.
 
@@ -105,21 +106,21 @@ Six frames. Same layout on every frame so the set reads as one brand, not six ad
 - Headline: one short benefit line, SF Pro Bold, about 72pt, color `#F5B13C` (the dark-mode amber), centered, safe margin at least 80pt from the top and the sides. No second line of marketing copy.
 - Device: one iPhone frame, centered under the headline, screenshot in dark mode so the bezel sits on the same black. Same frame, same size, same vertical position on all six.
 - Status bar: 9:41, full battery, no personal notifications.
-- Data: demo amounts you type in by hand (for example 0.50 BTC, 2 ETH, and a few coins under $1). Not a real wallet, not a customer's holdings, and not the old sample-portfolio mode. The app does not ship with fake data. The screenshots are staged.
+- Data: Debug demo amounts launched with `-ArgusDemoScreenshots`. Round figures, a rising book, and a healthy Aave loan. Not a real wallet, not a customer's holdings, and not the old sample-portfolio mode. The app does not ship with fake data. The screenshots are staged.
 
-`.github/workflows/app-store-screenshots.yml` captures these on a Mac runner from a Debug simulator build launched with `-ArgusDemoScreenshots`. That workflow does not upload to TestFlight. Appearance is forced to Dark for those launches only.
+`.github/workflows/app-store-screenshots.yml` captures these on a Mac runner from a Debug simulator build. That workflow does not upload to TestFlight. Appearance is forced to Dark for those launches only. `Scripts/compose-app-store-frame.swift` builds each 1320 x 2868 frame.
 
-1. Headline on the image: `No account. On your phone.`
-   Screen: portfolio. Net worth, the chart, and the Market Cycle card under it.
-2. Headline on the image: `Hide the dust.`
-   Screen: Holdings with the filter on "Hide under $10" and the line "N hidden under $10".
-3. Headline on the image: `One tap shows it all.`
-   Screen: the same list after tapping Show all. Small rows are back. The line reads "Showing N under $10".
-4. Headline on the image: `Know what you paid.`
-   Screen: a holding (BTC). Price, chart, cost, and unrealized gain.
-5. Headline on the image: `See the Bitcoin cycle.`
-   Screen: the Market Cycle card, then the in-app Safari page of the public dashboard (score, indicators, halving). Crop so it is clearly still inside Argus.
-6. Headline on the image: `Paste an address. Read only.`
-   Screen: Import from wallet, address field visible, copy that it never asks for a seed phrase.
+1. Headline on the image: `Net worth, updated on open.`
+   Screen: `portfolio`. Hero net worth, positive Today and 7d gains, the chart, and a fresh Updated time.
+2. Headline on the image: `See Aave loan health.`
+   Screen: `loan`. Aave Ethereum health card in the healthy band, with liquidation prices.
+3. Headline on the image: `Try a price drop first.`
+   Screen: `whatif`. The same Aave card with the what-if slider near 25%, projected health, and the repay and collateral lines.
+4. Headline on the image: `Staking stays distinct.`
+   Screen: `staking`. Holdings with staked LPT, GRT delegations, and StakeWise.
+5. Headline on the image: `True gains, not deposits.`
+   Screen: `gains`. Today and 7d market gains, plus the Profit and loss card with unrealized total, realized gains, and the FIFO, LIFO, HIFO picker.
+6. Headline on the image: `Hide balances in one tap.`
+   Screen: `privacy`. Portfolio with Privacy Mode on, balances blurred, eye icon visible.
 
 App Store caption under each shot: the same headline as the image. Do not add a second slogan.

@@ -183,7 +183,7 @@ struct AddTransactionView: View {
         } header: {
             Text("You borrowed")
         } footer: {
-            Text("Borrowing on Aave, Spark, Compound, Fluid or Morpho? Use Import from wallet instead — it reads the exact amount and keeps it current.")
+            Text("Borrowing on Aave, Spark, Compound, Fluid or Morpho? Use Import from wallet instead. It reads the exact amount and keeps it current.")
         }
     }
 
@@ -253,7 +253,7 @@ struct AddTransactionView: View {
                 // just could not be found. Put it beside the cost it dates.
                 DatePicker("Bought on", selection: $draft.date,
                            displayedComponents: [.date])
-                Text("Both default to today. Set them to what you actually paid and when, and your gain is measured from there. Bought in several lots? Add each one — or paste them all at once with Import CSV.")
+                Text("Both default to today. Set them to what you actually paid and when, and your gain is measured from there. Bought in several lots? Add each one, or paste them all at once with Import CSV.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

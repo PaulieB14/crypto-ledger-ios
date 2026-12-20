@@ -70,13 +70,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let work = Task {
             await PriceAlertChecker.runOnce()
             if !Task.isCancelled { await LoanAlertChecker.runOnce() }
+            if !Task.isCancelled { WidgetSnapshotRefresh.reloadTimelines() }
             task.setTaskCompleted(success: !Task.isCancelled)
         }
         task.expirationHandler = { work.cancel() }
     }
 
     /// Show alert notifications as banners even when Argus is in the foreground.
-    /// `nonisolated` to match the delegate requirement — `AppDelegate` is
+    /// `nonisolated` to match the delegate requirement. `AppDelegate` is
     /// inferred `@MainActor` via `UIApplicationDelegate`, but this callback isn't
     /// and its parameters aren't `Sendable`.
     nonisolated func userNotificationCenter(

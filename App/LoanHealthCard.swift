@@ -24,8 +24,13 @@ extension HealthBand {
 /// Health factor, liquidation prices and what-if tools for one Aave or Spark loan.
 struct LoanHealthCard: View {
     let report: LoanHealthReport
+    var privacyHidden: Bool = false
+    /// Starting what-if drop, used by the App Store demo screen.
+    var initialDrop: Double = 0
     /// Price drop for the what-if slider, 0 to 0.9.
     @State private var drop: Double = 0
+    /// Target health factor for repay, add collateral, and withdraw.
+    @State private var targetHF: Double = 2.0
 
     var body: some View {
         Card(title: report.name, systemImage: "heart.text.square") {
@@ -33,6 +38,7 @@ struct LoanHealthCard: View {
                 headline
                 switch report.state {
                 case .hasDebt:
+                    bufferBadge
                     liquidationLines
                     Hairline()
                     whatIf
@@ -40,13 +46,13 @@ struct LoanHealthCard: View {
                     Text(LoanHealthText.unknownLine(reason))
                         .font(.caption).foregroundStyle(Theme.inkSecondary)
                 case .supplyOnly, .hidden:
-                    // Shown by `LoanSupplyRow` or not at all, never as a health card.
                     EmptyView()
                 }
                 footer
             }
         }
         .accessibilityElement(children: .contain)
+        .onAppear { if drop == 0 { drop = initialDrop } }
     }
 
     private var headline: some View {
@@ -65,6 +71,18 @@ struct LoanHealthCard: View {
         .accessibilityLabel("Health factor \(LoanHealthText.healthNumber(report.healthFactor)), \(report.band.label)")
     }
 
+    private var bufferBadge: some View {
+        let buffer = report.liquidationBuffer()
+        let band = HealthBand(healthFactor: report.healthFactor)
+        return Text(LoanHealthText.bufferBadge(buffer))
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(band.color.opacity(0.14), in: Capsule())
+            .foregroundStyle(band.color)
+            .accessibilityLabel("Liquidation buffer \(LoanHealthText.bufferBadge(buffer))")
+    }
+
     private var liquidationLines: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(report.liquidationPrices.enumerated()), id: \.offset) { _, item in
@@ -78,7 +96,8 @@ struct LoanHealthCard: View {
     }
 
     private var whatIf: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        let target = Decimal(targetHF)
+        return VStack(alignment: .leading, spacing: 6) {
             Text("WHAT IF").font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
             Slider(value: $drop, in: 0...0.9, step: 0.05) {
                 Text("Price drop")
@@ -95,9 +114,29 @@ struct LoanHealthCard: View {
             }
             Text("Stablecoins hold their price in this estimate.")
                 .font(.caption2).foregroundStyle(.tertiary)
-            Text(LoanHealthText.repayLine(report.repayToReach(2)))
-                .font(.callout).foregroundStyle(Theme.ink)
+
+            Stepper(value: $targetHF, in: 1.1...3.0, step: 0.1) {
+                LabeledContent("Target health", value: LoanHealthText.healthNumber(target))
+            }
+            .font(.callout)
+
+            privateLine(LoanHealthText.repayLine(report.repayToReach(target), target: target))
+            privateLine(LoanHealthText.addCollateralLine(report.collateralToAdd(target), target: target))
+            privateLine(LoanHealthText.withdrawLine(report.withdrawableUSD(target), target: target))
         }
+    }
+
+    private func privateLine(_ text: String) -> some View {
+        Text(privacyHidden ? redactMoney(in: text) : text)
+            .font(.callout)
+            .foregroundStyle(Theme.ink)
+            .blur(radius: privacyHidden ? 6 : 0)
+            .accessibilityLabel(privacyHidden ? "Loan amount hidden" : text)
+    }
+
+    /// Keep the sentence, hide the dollar figure.
+    private func redactMoney(in text: String) -> String {
+        text.replacingOccurrences(of: #"\$[0-9,]+(?:\.[0-9]+)?"#, with: PrivacyMode.redacted, options: .regularExpression)
     }
 
     private var footer: some View {
@@ -116,33 +155,41 @@ struct LoanHealthCard: View {
 struct LoanSupplyRow: View {
     let name: String
     let suppliedUSD: Decimal
+    var privacyHidden: Bool = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        let line = LoanHealthText.supplyOnlyLine(name: name, suppliedUSD: suppliedUSD)
+        let shown = privacyHidden
+            ? line.replacingOccurrences(of: #"\$[0-9,]+(?:\.[0-9]+)?"#, with: PrivacyMode.redacted, options: .regularExpression)
+            : line
+        return HStack(spacing: 8) {
             Image(systemName: "tray.and.arrow.down")
                 .foregroundStyle(Theme.inkSecondary)
                 .accessibilityHidden(true)
-            Text(LoanHealthText.supplyOnlyLine(name: name, suppliedUSD: suppliedUSD))
+            Text(shown)
                 .font(.callout)
                 .foregroundStyle(Theme.ink)
+                .blur(radius: privacyHidden ? 6 : 0)
             Spacer()
         }
         .padding(.horizontal, 4)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(LoanHealthText.supplyOnlyLine(name: name, suppliedUSD: suppliedUSD))
+        .accessibilityLabel(privacyHidden ? "\(name), supplied amount hidden, no debt" : line)
     }
 }
 
 /// One entry in the loan list, chosen by state.
 struct LoanStateView: View {
     let report: LoanHealthReport
+    var privacyHidden: Bool = false
+    var initialDrop: Double = 0
 
     var body: some View {
         switch report.state {
         case .hasDebt, .unknown:
-            LoanHealthCard(report: report)
+            LoanHealthCard(report: report, privacyHidden: privacyHidden, initialDrop: initialDrop)
         case .supplyOnly(let usd):
-            LoanSupplyRow(name: report.name, suppliedUSD: usd)
+            LoanSupplyRow(name: report.name, suppliedUSD: usd, privacyHidden: privacyHidden)
         case .hidden:
             EmptyView()
         }

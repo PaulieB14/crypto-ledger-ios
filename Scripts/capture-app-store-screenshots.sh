@@ -121,12 +121,12 @@ xcrun simctl install "$UDID" "$APP"
 
 # screen key, wait seconds, file stem, headline
 shots=(
-  "portfolio|5|01-no-account|No account. On your phone."
-  "dust|5|02-hide-the-dust|Hide the dust."
-  "shown|5|03-one-tap-shows-it-all|One tap shows it all."
-  "btc|8|04-know-what-you-paid|Know what you paid."
-  "cycle|14|05-see-the-bitcoin-cycle|See the Bitcoin cycle."
-  "import|5|06-paste-an-address|Paste an address. Read only."
+  "portfolio|5|01-net-worth|Net worth, updated on open."
+  "loan|5|02-aave-health|See Aave loan health."
+  "whatif|5|03-what-if|Try a price drop first."
+  "staking|5|04-staking|Staking stays distinct."
+  "gains|5|05-true-gains|True gains, not deposits."
+  "privacy|5|06-privacy|Hide balances in one tap."
 )
 
 for spec in "${shots[@]}"; do

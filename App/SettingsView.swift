@@ -7,13 +7,13 @@ import UniformTypeIdentifiers
 /// Settings.
 ///
 /// Appearance first shipped as a Picker in the toolbar's secondaryAction,
-/// which on iPhone collapses into the "•••" overflow beside "How it works" —
+/// which on iPhone collapses into the "•••" overflow beside "How it works". 
 /// a submenu, two taps deep, next to a help entry. The person who asked for
 /// dark mode could not find it, which is all the evidence that placement
 /// needed.
 ///
-/// Deliberately small. Cost basis stays in the Realized gains card, beside the
-/// numbers it changes — a preference belongs next to its effect when it has an
+/// Deliberately small. Cost basis stays in the Profit and loss card, beside the
+/// numbers it changes. a preference belongs next to its effect when it has an
 /// obvious home, and only comes here when it has none. Appearance has none.
 ///
 /// The links are duplicated from HelpView rather than moved: guideline
@@ -37,6 +37,9 @@ struct SettingsView: View {
     var alerts: AlertStore?
     var heldAssets: [String] = []
     var spot: [String: Decimal] = [:]
+    var loans: [LoanHealthReport] = []
+    @AppStorage(PrivacyMode.hiddenKey) private var privacyHidden = false
+    @AppStorage(PrivacyMode.shakeKey) private var shakeToHide = false
 
     @State private var confirmingClear = false
     #if os(iOS)
@@ -48,8 +51,8 @@ struct SettingsView: View {
     #endif
 
     private var version: String {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—"
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "-"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "-"
         return "\(v) (\(b))"
     }
 
@@ -91,13 +94,26 @@ struct SettingsView: View {
                 if let alerts {
                     Section {
                         NavigationLink {
-                            AlertsView(alerts: alerts, heldAssets: heldAssets, spot: spot)
+                            AlertsView(alerts: alerts, heldAssets: heldAssets, spot: spot, loans: loans)
                         } label: {
                             Label("Alerts", systemImage: "bell")
                         }
                     } footer: {
                         Text("Health factor, liquidation and price alerts. Off until you turn them on.")
                     }
+                }
+
+                Section {
+                    Toggle(isOn: $privacyHidden) {
+                        Label("Hide balances", systemImage: privacyHidden ? "eye.slash" : "eye")
+                    }
+                    Toggle(isOn: $shakeToHide) {
+                        Label("Shake to hide", systemImage: "iphone.radiowaves.left.and.right")
+                    }
+                } header: {
+                    Text("Stealth")
+                } footer: {
+                    Text("Hides dollar and token amounts on the portfolio, loans, and the widget. The eye button on the portfolio does the same thing.")
                 }
 
                 AppLockSettingsSection()

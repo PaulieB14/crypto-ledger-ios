@@ -9,6 +9,7 @@ struct AlertsView: View {
     /// Assets the user holds, for choosing a price alert target.
     let heldAssets: [String]
     let spot: [String: Decimal]
+    var loans: [LoanHealthReport] = []
 
     @State private var settings = LoanAlertStorage.loadSettings()
     @State private var addingFor: PickedAsset?
@@ -31,10 +32,18 @@ struct AlertsView: View {
                     }
                 }
                 Toggle("Tell me if a loan can't be checked", isOn: unreachableBinding)
+                if settings.healthEnabled {
+                    ForEach(loans.filter(\.hasDebt)) { loan in
+                        Stepper(value: loanThresholdBinding(loan.id), in: 1.1...3.0, step: 0.1) {
+                            LabeledContent(loan.name, value: LoanHealthText.healthNumber(settings.threshold(for: loan.id)))
+                        }
+                    }
+                }
+                Toggle("Daily summary", isOn: dailySummaryBinding)
             } header: {
                 Text("Loans")
             } footer: {
-                Text("For loans with debt only. If a loan can't be read, Argus never treats it as safe and never sends a low health alert from missing data. The last option sends one quiet notice after several failed checks in a row. \(Self.honestCopy)")
+                Text("For loans with debt only. A per-loan floor overrides the shared health alert. If a loan can't be read, Argus never treats it as safe and never sends a low health alert from missing data. Daily summary posts net worth and the lowest health factor at most once a day, when a check runs. \(Self.honestCopy)")
             }
 
             Section {
@@ -125,6 +134,20 @@ struct AlertsView: View {
     private var proximityPercent: Int { (((settings.proximityFraction * 100) as NSDecimalNumber).intValue) }
     private var proximityPercentBinding: Binding<Int> {
         Binding(get: { proximityPercent }, set: { v in update { $0.proximityFraction = Decimal(v) / 100 } })
+    }
+    private var dailySummaryBinding: Binding<Bool> {
+        Binding(get: { settings.dailySummaryEnabled }, set: { on in
+            update { $0.dailySummaryEnabled = on }
+            if on { turnedOn() }
+        })
+    }
+    private func loanThresholdBinding(_ id: String) -> Binding<Double> {
+        Binding(
+            get: { (settings.threshold(for: id) as NSDecimalNumber).doubleValue },
+            set: { v in
+                update { $0.perLoanThresholds[id] = (Decimal(v) * 10).roundedTo(0) / 10 }
+            }
+        )
     }
 }
 

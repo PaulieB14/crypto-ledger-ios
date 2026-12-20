@@ -170,6 +170,68 @@ enum LoanMath {
         let needed = d - w / target
         return needed > 0 ? needed : 0
     }
+
+    /// Unweighted USD of collateral that currently protects the loan.
+    static func collateralValue(_ legs: [HealthLeg]) -> Decimal? {
+        var total: Decimal = 0
+        for leg in legs where leg.usedAsCollateral && leg.amount > 0 {
+            guard let price = leg.priceUSD else { return nil }
+            total += leg.amount * price
+        }
+        return total
+    }
+
+    /// Extra USD of collateral, added in the same mix as today's collateral,
+    /// to lift health to `target`. Zero when health is already there.
+    static func collateralToAdd(target: Decimal, collateral: [HealthLeg], debt: [HealthLeg],
+                                calibration: Decimal = 1) -> Decimal? {
+        guard target > 0,
+              let w = weightedCollateral(collateral, calibration: calibration), w > 0,
+              let d = debtValue(debt), d > 0,
+              let c = collateralValue(collateral), c > 0 else { return nil }
+        let neededWeighted = target * d - w
+        guard neededWeighted > 0 else { return 0 }
+        return neededWeighted * c / w
+    }
+
+    /// USD of collateral that can come out, in today's mix, while health stays
+    /// at or above `target`. Zero when health is already at or below it.
+    static func withdrawableUSD(target: Decimal, collateral: [HealthLeg], debt: [HealthLeg],
+                                calibration: Decimal = 1) -> Decimal? {
+        guard target > 0,
+              let w = weightedCollateral(collateral, calibration: calibration), w > 0,
+              let d = debtValue(debt), d > 0,
+              let c = collateralValue(collateral), c > 0 else { return nil }
+        let spareWeighted = w - target * d
+        guard spareWeighted > 0 else { return 0 }
+        let usd = spareWeighted * c / w
+        return min(usd, c)
+    }
+
+    /// Smallest uniform drop in non-stable prices that brings health to 1.0.
+    /// Zero when the loan is already at or below 1. Nil when even a full drop
+    /// cannot liquidate it, or an input is missing.
+    static func liquidationBuffer(collateral: [HealthLeg], debt: [HealthLeg],
+                                  calibration: Decimal = 1) -> Decimal? {
+        guard let now = healthAfterDrop(0, collateral: collateral, debt: debt, calibration: calibration) else {
+            return nil
+        }
+        if now <= 1 { return 0 }
+        guard let full = healthAfterDrop(1, collateral: collateral, debt: debt, calibration: calibration) else {
+            return nil
+        }
+        if full > 1 { return nil }
+        var low: Decimal = 0
+        var high: Decimal = 1
+        for _ in 0..<24 {
+            let mid = (low + high) / 2
+            guard let hf = healthAfterDrop(mid, collateral: collateral, debt: debt, calibration: calibration) else {
+                return nil
+            }
+            if hf > 1 { low = mid } else { high = mid }
+        }
+        return high
+    }
 }
 
 // MARK: - Copy
@@ -232,6 +294,26 @@ enum LoanHealthText {
         if amount <= 0 { return "Health is already at \(t) or higher" }
         return "Repay \(dollars(amount, locale: locale)) to get back to \(t)"
     }
+
+    static func addCollateralLine(_ amount: Decimal?, target: Decimal, locale: Locale = .current) -> String {
+        let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
+        guard let amount else { return "Add collateral amount unknown" }
+        if amount <= 0 { return "Health is already at \(t) or higher" }
+        return "Add \(dollars(amount, locale: locale)) of collateral to reach \(t)"
+    }
+
+    static func withdrawLine(_ amount: Decimal?, target: Decimal, locale: Locale = .current) -> String {
+        let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
+        guard let amount else { return "Withdraw amount unknown" }
+        if amount <= 0 { return "Nothing can come out while staying at \(t)" }
+        return "Withdraw up to \(dollars(amount, locale: locale)) and stay at \(t)"
+    }
+
+    static func bufferBadge(_ fraction: Decimal?) -> String {
+        guard let fraction else { return "Buffer unknown" }
+        if fraction <= 0 { return "At liquidation" }
+        return "\(percent(fraction)) buffer"
+    }
 }
 
 // MARK: - Shared with the widget
@@ -254,6 +336,10 @@ struct LoanHealthSnapshot: Codable, Equatable, Sendable {
     var updatedAt: Date
     /// Supply-only positions seen. Optional so older saved snapshots decode.
     var supplyOnly: Int? = nil
+    /// Portfolio net worth for the medium widget. Optional so older snapshots decode.
+    var netWorthUSD: Decimal? = nil
+    /// When true, the widget redacts dollar amounts.
+    var privacyHidden: Bool? = nil
 
     /// Lowest known health factor across loans with debt.
     var lowest: Decimal? {
@@ -472,6 +558,21 @@ struct LoanHealthReport: Identifiable, Hashable, Sendable {
     func repayToReach(_ target: Decimal) -> Decimal? {
         guard case let .read(_, collateral, debt, _, _) = status, let k = calibration else { return nil }
         return LoanMath.repayToReach(target, collateral: collateral, debt: debt, calibration: k)
+    }
+
+    func collateralToAdd(_ target: Decimal) -> Decimal? {
+        guard case let .read(_, collateral, debt, _, _) = status, let k = calibration else { return nil }
+        return LoanMath.collateralToAdd(target: target, collateral: collateral, debt: debt, calibration: k)
+    }
+
+    func withdrawableUSD(_ target: Decimal) -> Decimal? {
+        guard case let .read(_, collateral, debt, _, _) = status, let k = calibration else { return nil }
+        return LoanMath.withdrawableUSD(target: target, collateral: collateral, debt: debt, calibration: k)
+    }
+
+    func liquidationBuffer() -> Decimal? {
+        guard case let .read(_, collateral, debt, _, _) = status, let k = calibration else { return nil }
+        return LoanMath.liquidationBuffer(collateral: collateral, debt: debt, calibration: k)
     }
 
     /// The widget's view of this loan. Nil for supply-only and hidden

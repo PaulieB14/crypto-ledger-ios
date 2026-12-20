@@ -16,14 +16,14 @@ final class PortfolioStore {
     private(set) var state: LoadState = .idle
     private(set) var snapshot: PortfolioSnapshot?
 
-    /// Recorded daily net-worth history — the honest source for the hero chart.
+    /// Recorded daily net-worth history. the honest source for the hero chart.
     private(set) var history: [NetWorthSnapshot] = []
 
     /// Backfilled history reconstructed from the ledger × real price history
     /// (session-only, never persisted; recorded snapshots override it).
     private(set) var reconstructed: [NetWorthPoint] = []
 
-    /// Merged chart series — reconstruction fills the past, recorded snapshots
+    /// Merged chart series. reconstruction fills the past, recorded snapshots
     /// are authoritative for the days they cover.
     var historyPoints: [NetWorthPoint] {
         var byDay: [Date: NetWorthPoint] = [:]
@@ -48,7 +48,7 @@ final class PortfolioStore {
     /// Rebuild the chart after the ledger changes.
     ///
     /// Without this the only reconstruction happened in NetWorthView's `.task`,
-    /// which fires once on appear — BEFORE the user has entered anything. A
+    /// which fires once on appear. BEFORE the user has entered anything. A
     /// first-session user (or an App Reviewer) would add a holding and get the
     /// "Tracking since today" one-liner instead of a chart, and only see the
     /// real series after force-quitting and relaunching. The chart is the
@@ -70,12 +70,18 @@ final class PortfolioStore {
     private var sourceEntries: [LedgerEntry] = []
     private var manualEntries: [LedgerEntry] = []
 
-    /// Working spot prices — seeded from the source in `load()`, then extended
+    /// Working spot prices. seeded from the source in `load()`, then extended
     /// as the user adds assets. A plain `[:]` default means the `nonisolated`
     /// init never touches this main-actor-isolated property.
     private var spot: [String: Decimal] = [:]
     /// Positions the launch refresh moved, for a one-line note in the UI.
     private(set) var holdingUpdates: [String] = []
+    /// When prices or holdings last landed. The hero "as of" line reads this.
+    private(set) var lastUpdatedAt: Date?
+    /// Where the prices behind `lastUpdatedAt` came from.
+    private(set) var priceSource: PriceSource?
+    private(set) var todayPnL: MarketPnL?
+    private(set) var weekPnL: MarketPnL?
     /// Loans found on a watched wallet that are not in the ledger yet.
     /// Offered, never added on their own.
     private(set) var newLoans: [Lending.Position] = []
@@ -99,7 +105,7 @@ final class PortfolioStore {
         self.initialError = initialError
     }
 
-    /// A fresh, empty portfolio — the real app entry point. No demo data: a
+    /// A fresh, empty portfolio. the real app entry point. No demo data: a
     /// brand-new install opens at $0 and restores only the transactions the user
     /// entered themselves.
     nonisolated static func live() -> PortfolioStore {
@@ -107,7 +113,7 @@ final class PortfolioStore {
     }
 
     // PortfolioStore.fixtures() was deleted 2026-08-18. It built a store from
-    // LedgerCore's fixtures.json — invented holdings — and had ZERO call sites,
+    // LedgerCore's fixtures.json. invented holdings. and had ZERO call sites,
     // but it was the last thing in the app target that could construct a
     // fabricated portfolio. The App Review Board reinstated this app on a
     // written statement that every path to fabricated data was gone; leaving a
@@ -131,21 +137,31 @@ final class PortfolioStore {
             manualCount = manualEntries.count
             sourceEntries = []
             history = DemoSeed.history(endingAt: DemoSeed.illustrativeNetWorth)
+            loanHealth = DemoSeed.loanReports()
+            lastUpdatedAt = Date()
+            priceSource = .coinGecko
             recompute()
             state = .loaded
             return
         }
         #endif
-        state = .loading
         spot = initialSpot
         history = SnapshotStore.load()
         // Restore transactions the user entered in previous sessions, and seed
         // a fallback price from each so restored holdings show a value before
-        // the live price refresh lands.
+        // the live price refresh lands. Cached holdings stay on screen while
+        // the live refresh runs.
         manualEntries = LedgerStore.load()
         manualCount = manualEntries.count
         for e in manualEntries where e.assetID != "USD" {
             if let p = e.unitPriceUSD, p > 0, spot[e.assetID] == nil { spot[e.assetID] = p }
+        }
+        if !manualEntries.isEmpty {
+            recompute()
+            state = .loaded
+            lastUpdatedAt = history.last?.date
+        } else {
+            state = .loading
         }
         do {
             sourceEntries = try await aggregator.loadAll()
@@ -229,16 +245,30 @@ final class PortfolioStore {
     /// quick but a token scan crosses twelve explorers, and none of it should sit
     /// between the user and their portfolio. Everything here degrades to "leave
     /// the stored numbers alone" rather than to zero.
-    func refreshHoldings() async {
+    func refreshHoldings(forceWallet: Bool = false) async {
         var updates: [String] = []
+        let start = manualEntries
 
-        let staked = await HoldingsRefresh.reconcile(entries: manualEntries)
+        // Staking, loans, and the wallet scan do not share accounts, so the
+        // reads run together. Results are applied in a fixed order afterward.
+        async let stakedTask = HoldingsRefresh.reconcile(entries: start)
+        async let lendingTask = HoldingsRefresh.reconcileLending(entries: start)
+        async let walletTask = HoldingsRefresh.reconcileWallet(entries: start, force: forceWallet)
+        async let pricesTask = TokenRegistry.spotMap()
+        let staked = await stakedTask
+        let lending = await lendingTask
+        let wallet = await walletTask
+        let contractPrices = await pricesTask
+
         if !staked.isEmpty {
-            manualEntries = staked.entries
+            // Staking rewrite is keyed by vault account. Take those accounts
+            // from the staking result and leave every other account as it is.
+            manualEntries = Self.replaceAccounts(in: manualEntries, with: staked.entries, where: { account in
+                staked.changed.contains { $0.account == account }
+            })
             updates += staked.changed.map(Self.describe)
         }
 
-        let lending = await HoldingsRefresh.reconcileLending(entries: manualEntries)
         let loans = lending.result
         newLoans = lending.newLoans
         if lending.readAny {
@@ -252,46 +282,86 @@ final class PortfolioStore {
                 }
             }
             loanHealth = lending.health.sorted { rank($0) < rank($1) }
-            publishLoanHealth()
             // Local alerts, if the user turned any on. Same states as the screen.
             LoanAlertChecker.process(reports: lending.health, closed: lending.closed)
         }
         if !loans.isEmpty {
-            manualEntries = loans.entries
+            let protocols = LendingAccountKey.protocols
+            manualEntries = Self.replaceAccounts(in: manualEntries, with: loans.entries, where: { account in
+                protocols.contains { account.hasPrefix($0 + " ") }
+            })
             updates += loans.changed.map(Self.describe)
         }
 
-        let wallet = await HoldingsRefresh.reconcileWallet(entries: manualEntries)
         if !wallet.isEmpty {
-            manualEntries = wallet.entries
+            manualEntries = Self.replaceAccounts(in: manualEntries, with: wallet.entries, where: { $0.hasPrefix("Wallet 0x") })
             updates += wallet.changed.map(Self.describe)
         }
 
         // Prices for the long tail. Merged on top of the catalog rather than
         // under it, because a contract-addressed quote beats a symbol match.
-        let contractPrices = await TokenRegistry.spotMap()
         for (symbol, price) in contractPrices where price > 0 { spot[symbol] = price }
 
-        guard !updates.isEmpty || !contractPrices.isEmpty else { return }
+        holdingUpdates = updates
         if !updates.isEmpty {
             manualCount = manualEntries.count
-            holdingUpdates = updates
             LedgerStore.save(manualEntries)
             rebuildHistoryAfterLedgerChange()
         }
-        recompute()
-        state = .loaded
+        if !updates.isEmpty || !contractPrices.isEmpty {
+            recompute()
+            state = .loaded
+            lastUpdatedAt = Date()
+        }
+        publishWidgetSnapshot()
     }
 
-    /// Hand the lowest health factor to the widget through the App Group.
-    private func publishLoanHealth() {
+    /// Keep `base` except for accounts the refresh rewrote.
+    private static func replaceAccounts(
+        in base: [LedgerEntry],
+        with updated: [LedgerEntry],
+        where matches: (String) -> Bool
+    ) -> [LedgerEntry] {
+        let kept = base.filter { !matches($0.accountID) }
+        let rewritten = updated.filter { matches($0.accountID) }
+        return (kept + rewritten).sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) }
+    }
+
+    /// Hand net worth and the lowest health factor to the widget.
+    func publishWidgetSnapshot() {
         LoanHealthSnapshot(
             loans: loanHealth.compactMap(\.snapshotLoan),
-            updatedAt: Date(),
-            supplyOnly: loanHealth.filter { $0.suppliedUSD != nil }.count).save()
+            updatedAt: lastUpdatedAt ?? Date(),
+            supplyOnly: loanHealth.filter { $0.suppliedUSD != nil }.count,
+            netWorthUSD: snapshot?.netWorthUSD,
+            privacyHidden: PrivacyMode.isHidden
+        ).save()
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
         #endif
+    }
+
+    func markPricesUpdated(at date: Date, source: PriceSource?) {
+        lastUpdatedAt = date
+        priceSource = source
+        recomputeMarketPnL()
+    }
+
+    func recomputeMarketPnL() {
+        guard let snap = snapshot else {
+            todayPnL = nil
+            weekPnL = nil
+            return
+        }
+        let points = historyPoints.map { (date: $0.date, value: Decimal($0.value)) }
+        let flows = allEntries.map {
+            PnLFlow(timestamp: $0.timestamp, assetID: $0.assetID, qtyDelta: $0.qtyDelta,
+                    isLiability: $0.kind == .liability, unitPriceUSD: $0.unitPriceUSD)
+        }
+        todayPnL = MarketPnLMath.today(
+            currentNetWorth: snap.netWorthUSD, points: points, flows: flows, spot: spot)
+        weekPnL = MarketPnLMath.week(
+            currentNetWorth: snap.netWorthUSD, points: points, flows: flows, spot: spot)
     }
 
     private static func describe(_ c: (account: String, from: Decimal, to: Decimal)) -> String {
@@ -308,7 +378,7 @@ final class PortfolioStore {
 
     /// Remove a holding entirely: every manual entry for the asset plus the
     /// paired cash legs of its trades (matched by `groupID`). Immutable-friendly
-    /// — nothing is edited, the deleted facts are simply dropped and the
+    ///. nothing is edited, the deleted facts are simply dropped and the
     /// portfolio re-folded. Demo/source entries aren't touched.
     func removeAsset(_ assetID: String, liability: Bool = false) {
         let groups = Set(manualEntries.filter {
@@ -364,7 +434,7 @@ final class PortfolioStore {
         rebuildHistoryAfterLedgerChange()
     }
 
-    /// Replace a holding outright — set its quantity and cost basis to new
+    /// Replace a holding outright. set its quantity and cost basis to new
     /// values. Implemented by dropping the asset's manual entries (and paired
     /// cash legs) and recording one balance fact, so editing is clean for the
     /// common single-holding case. A holding built from many transactions is
@@ -407,20 +477,22 @@ final class PortfolioStore {
         // Recorded snapshots too, and the file behind them.
         //
         // Clearing used to reset the ledger and the reconstruction but leave
-        // networth_history.json untouched — and because snapshots are
+        // networth_history.json untouched. and because snapshots are
         // AUTHORITATIVE over reconstruction in historyPoints, the old chart
         // survived a wipe and could never be got rid of from inside the app.
         //
         // The correctness half is minor. The privacy half is not: a
         // net-worth-per-day series is the most revealing thing this app
-        // derives — it says what you were worth and when — and the button
+        // derives. it says what you were worth and when. and the button
         // promises to remove every holding and transaction from the device.
         // Leaving the shape of someone's money behind after they asked for a
         // wipe is not a defensible reading of that promise.
         history = []
         SnapshotStore.clear()
         loanHealth = []
-        publishLoanHealth()
+        todayPnL = nil
+        weekPnL = nil
+        publishWidgetSnapshot()
         recompute()
         state = .loaded
         LedgerStore.save(manualEntries)
@@ -433,7 +505,7 @@ final class PortfolioStore {
     /// Recorded net-worth snapshots are cleared: they described the old ledger,
     /// and a restore that left them in place would draw someone else's chart.
     /// Accounts that currently hold a positive quantity of `assetID` in the
-    /// ledger — used to show only delegates that are still held.
+    /// ledger. used to show only delegates that are still held.
     func heldAccounts(assetID: String) -> Set<String> {
         var qty: [String: Decimal] = [:]
         for e in manualEntries where e.assetID == assetID.uppercased() { qty[e.accountID, default: 0] += e.qtyDelta }
@@ -465,9 +537,10 @@ final class PortfolioStore {
         guard !entries.isEmpty else { snapshot = nil; return }
         snapshot = PortfolioEngine(method: method).snapshot(entries: entries, spot: spot)
         recordSnapshot()
+        recomputeMarketPnL()
     }
 
-    /// Record (or update) today's net-worth snapshot — one honest point per
+    /// Record (or update) today's net-worth snapshot. one honest point per
     /// calendar day, kept current with the latest value seen that day.
     private func recordSnapshot() {
         guard let snap = snapshot else { return }

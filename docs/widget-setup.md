@@ -1,9 +1,13 @@
 # Loan health widget: one-time setup
 
 The widget extension (`Widget/`, target `ArgusWidget`) is built in PR CI but is
-not embedded in the app yet. To ship it, three things have to exist in the
-Apple Developer account, and the TestFlight archive has to be signed so the
-App Group entitlement is kept. CI cannot safely create the App Group for you.
+not embedded in the app yet. Version 1.0.8 adds a medium Net Worth + Health
+Factor layout and privacy redaction. Embedding still needs the App Group.
+To ship it, three things have to exist in the Apple Developer account, and
+the TestFlight archive has to be signed so the App Group entitlement is kept.
+CI cannot safely create the App Group for you. Do not embed the widget in
+`project.yml` until the portal steps below are done, or TestFlight export
+can fail.
 
 ## 1. Apple Developer portal (developer.apple.com, Certificates, Identifiers & Profiles)
 
@@ -37,5 +41,7 @@ commit). It:
 Run the TestFlight workflow, install the build, add the "Loan health" widget
 to the Home Screen or Lock Screen, open Argus once so it refreshes, and the
 widget should show your lowest health factor and the time it was updated.
-If it says "unknown" with "Open Argus to load your loans" after a refresh, the
-App Group is not shared: recheck step 1.
+The medium size also shows net worth. If Hide balances is on, the widget
+redacts the dollar amount. Background refresh reloads timelines after a
+read-only loan check. If it says "unknown" with "Open Argus to load your loans"
+after a refresh, the App Group is not shared: recheck step 1.
