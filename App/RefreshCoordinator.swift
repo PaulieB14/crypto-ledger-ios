@@ -51,7 +51,13 @@ final class RefreshCoordinator {
             return
         case .run(let forceWallet):
             let task = Task { @MainActor in
-                await self.perform(forceWallet: forceWallet, catalog: catalog, store: store, alerts: alerts)
+                await self.perform(
+                    trigger: trigger,
+                    forceWallet: forceWallet,
+                    catalog: catalog,
+                    store: store,
+                    alerts: alerts
+                )
             }
             inFlight = task
             await task.value
@@ -60,6 +66,7 @@ final class RefreshCoordinator {
     }
 
     private func perform(
+        trigger: RefreshTrigger,
         forceWallet: Bool,
         catalog: CoinCatalog,
         store: PortfolioStore,
@@ -77,9 +84,15 @@ final class RefreshCoordinator {
             await catalog.load()
         }
 
-        async let prices: Void = catalog.reload()
+        let reloadMarket = RefreshGate.shouldReloadCatalog(
+            trigger: trigger, loadedOnce: catalog.loadedOnce)
         async let holdings: Void = store.refreshHoldings(forceWallet: forceWallet)
-        _ = await (prices, holdings)
+        if reloadMarket {
+            async let prices: Void = catalog.reload()
+            _ = await (prices, holdings)
+        } else {
+            await holdings
+        }
 
         store.refreshPrices(from: catalog.spotMap)
         store.markPricesUpdated(at: catalog.lastUpdated ?? Date(), source: catalog.source)

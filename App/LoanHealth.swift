@@ -244,7 +244,12 @@ enum LoanHealthText {
         return hf.formatted(.number.precision(.fractionLength(2)).locale(Locale(identifier: "en_US_POSIX")))
     }
 
-    static func dollars(_ value: Decimal, locale: Locale = .current) -> String {
+    /// Placeholder used when Hide balances is on. Kept here so this file stays
+    /// compilable without PrivacyMode (widget and SwiftPM checks).
+    static let hiddenFigure = "••••"
+
+    static func dollars(_ value: Decimal, locale: Locale = .current, privacyHidden: Bool = false) -> String {
+        if privacyHidden { return hiddenFigure }
         let digits = value >= 100 ? 0 : 2
         return value.formatted(.currency(code: "USD").precision(.fractionLength(digits)).locale(locale))
     }
@@ -255,13 +260,18 @@ enum LoanHealthText {
     }
 
     /// "ETH liquidates at $1,840 (42% below now)".
-    static func liquidationLine(symbol: String, _ value: LiquidationPrice, locale: Locale = .current) -> String {
+    static func liquidationLine(
+        symbol: String,
+        _ value: LiquidationPrice,
+        locale: Locale = .current,
+        privacyHidden: Bool = false
+    ) -> String {
         switch value {
         case let .price(price, _, drop):
             if drop <= 0 {
-                return "\(symbol) is at or below its liquidation price (\(dollars(price, locale: locale)))"
+                return "\(symbol) is at or below its liquidation price (\(dollars(price, locale: locale, privacyHidden: privacyHidden)))"
             }
-            return "\(symbol) liquidates at \(dollars(price, locale: locale)) (\(percent(drop)) below now)"
+            return "\(symbol) liquidates at \(dollars(price, locale: locale, privacyHidden: privacyHidden)) (\(percent(drop)) below now)"
         case .stable:
             return "\(symbol) is a stablecoin, no liquidation price shown"
         case .notReachable:
@@ -272,8 +282,13 @@ enum LoanHealthText {
     }
 
     /// "Aave Arbitrum: $1,240 supplied, no debt".
-    static func supplyOnlyLine(name: String, suppliedUSD: Decimal, locale: Locale = .current) -> String {
-        "\(name): \(dollars(suppliedUSD, locale: locale)) supplied, no debt"
+    static func supplyOnlyLine(
+        name: String,
+        suppliedUSD: Decimal,
+        locale: Locale = .current,
+        privacyHidden: Bool = false
+    ) -> String {
+        "\(name): \(dollars(suppliedUSD, locale: locale, privacyHidden: privacyHidden)) supplied, no debt"
     }
 
     /// Plain words for an unknown state. Never says "no debt".
@@ -288,25 +303,40 @@ enum LoanHealthText {
     }
 
     /// "Repay $4,210 to get back to 2.0".
-    static func repayLine(_ amount: Decimal?, target: Decimal = 2, locale: Locale = .current) -> String {
+    static func repayLine(
+        _ amount: Decimal?,
+        target: Decimal = 2,
+        locale: Locale = .current,
+        privacyHidden: Bool = false
+    ) -> String {
         let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
         guard let amount else { return "Repay amount unknown" }
         if amount <= 0 { return "Health is already at \(t) or higher" }
-        return "Repay \(dollars(amount, locale: locale)) to get back to \(t)"
+        return "Repay \(dollars(amount, locale: locale, privacyHidden: privacyHidden)) to get back to \(t)"
     }
 
-    static func addCollateralLine(_ amount: Decimal?, target: Decimal, locale: Locale = .current) -> String {
+    static func addCollateralLine(
+        _ amount: Decimal?,
+        target: Decimal,
+        locale: Locale = .current,
+        privacyHidden: Bool = false
+    ) -> String {
         let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
         guard let amount else { return "Add collateral amount unknown" }
         if amount <= 0 { return "Health is already at \(t) or higher" }
-        return "Add \(dollars(amount, locale: locale)) of collateral to reach \(t)"
+        return "Add \(dollars(amount, locale: locale, privacyHidden: privacyHidden)) of collateral to reach \(t)"
     }
 
-    static func withdrawLine(_ amount: Decimal?, target: Decimal, locale: Locale = .current) -> String {
+    static func withdrawLine(
+        _ amount: Decimal?,
+        target: Decimal,
+        locale: Locale = .current,
+        privacyHidden: Bool = false
+    ) -> String {
         let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
         guard let amount else { return "Withdraw amount unknown" }
         if amount <= 0 { return "Nothing can come out while staying at \(t)" }
-        return "Withdraw up to \(dollars(amount, locale: locale)) and stay at \(t)"
+        return "Withdraw up to \(dollars(amount, locale: locale, privacyHidden: privacyHidden)) and stay at \(t)"
     }
 
     static func bufferBadge(_ fraction: Decimal?) -> String {

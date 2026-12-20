@@ -165,7 +165,8 @@ struct NetWorthView: View {
                              alerts: alerts,
                              heldAssets: Array(Set((store.snapshot?.positions ?? []).filter { !$0.isLiability }.map(\.assetID))).sorted(),
                              spot: catalog.spotMap,
-                             loans: store.loanHealth)
+                             loans: store.loanHealth,
+                             onPrivacyChange: { store.publishWidgetSnapshot() })
             }
             .task {
                 alerts.load()
@@ -220,6 +221,25 @@ struct NetWorthView: View {
         DemoSeed.isEnabled && DemoSeed.screen == "whatif" ? 0.25 : 0
         #else
         0
+        #endif
+    }
+
+    /// App Store gains frame: hero Today/7d plus the Profit and loss card.
+    private var demoGainsFocus: Bool {
+        #if DEBUG
+        DemoSeed.isEnabled && DemoSeed.screen == "gains"
+        #else
+        false
+        #endif
+    }
+
+    /// App Store privacy frame: keep the loan card near the hero so hidden
+    /// liquidation prices stay in the capture.
+    private var demoPrivacyFocus: Bool {
+        #if DEBUG
+        DemoSeed.isEnabled && DemoSeed.screen == "privacy"
+        #else
+        false
         #endif
     }
 
@@ -292,26 +312,32 @@ struct NetWorthView: View {
                          weekPnL: store.weekPnL,
                          privacyHidden: privacyHidden)
 
-                // Under the total, not inside it. A reference the person opens
-                // on purpose. It does not read the portfolio.
-                MarketCycleCard()
+                // Gains screenshots keep Today/7d and Profit and loss in one
+                // viewport. Other screens keep the usual cards under the hero.
+                if !demoGainsFocus {
+                    // Under the total, not inside it. A reference the person opens
+                    // on purpose. It does not read the portfolio.
+                    if !demoPrivacyFocus {
+                        MarketCycleCard()
+                    }
 
-                ForEach(store.loanHealth) { report in
-                    LoanStateView(report: report, privacyHidden: privacyHidden,
-                                  initialDrop: demoWhatIfDrop)
-                        .id("loan")
+                    ForEach(store.loanHealth) { report in
+                        LoanStateView(report: report, privacyHidden: privacyHidden,
+                                      initialDrop: demoWhatIfDrop)
+                            .id("loan")
+                    }
+
+                    if !store.newLoans.isEmpty {
+                        newLoansCard
+                    }
+
+                    if s.hasOpenQuestions {
+                        reviewCard(s)
+                    }
+
+                    holdingsCard(s)
+                        .id("holdings")
                 }
-
-                if !store.newLoans.isEmpty {
-                    newLoansCard
-                }
-
-                if s.hasOpenQuestions {
-                    reviewCard(s)
-                }
-
-                holdingsCard(s)
-                    .id("holdings")
                 realizedCard(s)
                     .id("gains")
             }
@@ -340,7 +366,6 @@ struct NetWorthView: View {
         case "shown": ("holdings-note", .bottom)
         case "staking": ("holdings", .top)
         case "loan", "whatif": ("loan", .top)
-        case "gains": ("gains", .bottom)
         default: nil
         }
         guard let target else { return }
@@ -851,7 +876,7 @@ private struct HeroCard: View {
                 }
             }
 
-            NetWorthChart(points: points) { p in scrubbed = p }
+            NetWorthChart(points: points, privacyHidden: privacyHidden) { p in scrubbed = p }
                 .frame(height: 148)
 
             allocationBar

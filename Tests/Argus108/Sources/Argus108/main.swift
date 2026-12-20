@@ -45,6 +45,14 @@ check(RefreshGate.decide(trigger: .pullToRefresh, isRunning: false, lastComplete
                          backgroundedAt: t0, now: t0.addingTimeInterval(5))
       == .run(forceWallet: true), "pull to refresh bypasses the cooldown and forces a wallet scan")
 check(RefreshGate.cooldown == 60, "cooldown is about 60 seconds")
+check(!RefreshGate.shouldReloadCatalog(trigger: .launch, loadedOnce: true),
+      "launch skips a second market fetch after load")
+check(RefreshGate.shouldReloadCatalog(trigger: .launch, loadedOnce: false),
+      "launch still fetches when the catalog never loaded")
+check(RefreshGate.shouldReloadCatalog(trigger: .foreground, loadedOnce: true),
+      "foreground still reloads prices")
+check(RefreshGate.shouldReloadCatalog(trigger: .pullToRefresh, loadedOnce: true),
+      "pull to refresh still reloads prices")
 
 // MARK: Market PnL
 
@@ -105,6 +113,21 @@ if let weekPnL = MarketPnLMath.week(currentNetWorth: 15000, points: points,
 check(MarketPnLMath.today(currentNetWorth: 100, points: [], flows: [], spot: [:], now: today, calendar: utc) == nil,
       "no history means no today pnl")
 
+// First day: the only snapshot is after a cash deposit. Using that snapshot as
+// the start-of-day value would subtract the deposit again and show a full loss.
+let firstDayNow = today.addingTimeInterval(7200)
+let firstDayPoints: [(date: Date, value: Decimal)] = [
+    (today.addingTimeInterval(3600), 15000),
+]
+let cashDeposit = PnLFlow(timestamp: today.addingTimeInterval(3600), assetID: "USD",
+                          qtyDelta: 15000, isLiability: false, unitPriceUSD: 1)
+check(MarketPnLMath.today(currentNetWorth: 15000, points: firstDayPoints,
+                          flows: [cashDeposit], spot: [:],
+                          now: firstDayNow, calendar: utc) == nil,
+      "first day with a deposit suppresses today pnl until a pre-midnight baseline exists")
+check(MarketPnLMath.startValue(points: firstDayPoints, before: today) == nil,
+      "a same-day snapshot is not a midnight baseline")
+
 // MARK: Privacy
 
 check(PrivacyMode.money("$12,400.00", hidden: true) == PrivacyMode.redacted, "hidden money is redacted")
@@ -135,6 +158,35 @@ check(LoanHealthText.addCollateralLine(5000, target: d("2.5"), locale: Locale(id
       "add collateral copy")
 check(LoanHealthText.withdrawLine(5000, target: d("1.5"), locale: Locale(identifier: "en_US")).contains("Withdraw up to"),
       "withdraw copy")
+
+for localeID in ["en_US", "fr_FR", "de_DE"] {
+    let locale = Locale(identifier: localeID)
+    let visibleRepay = LoanHealthText.repayLine(4210, target: 2, locale: locale)
+    let hiddenRepay = LoanHealthText.repayLine(4210, target: 2, locale: locale, privacyHidden: true)
+    let formatted = LoanHealthText.dollars(4210, locale: locale)
+    check(visibleRepay.contains(formatted), "visible repay keeps the \(localeID) amount")
+    check(hiddenRepay.contains(LoanHealthText.hiddenFigure), "hidden repay redacts in \(localeID)")
+    check(!hiddenRepay.contains(formatted), "hidden repay drops the \(localeID) amount")
+    check(!hiddenRepay.contains("4210") && !hiddenRepay.contains("4,210") && !hiddenRepay.contains("4.210"),
+          "hidden repay has no raw \(localeID) digits from the amount")
+
+    let hiddenAdd = LoanHealthText.addCollateralLine(5000, target: d("2.5"), locale: locale, privacyHidden: true)
+    check(!hiddenAdd.contains(LoanHealthText.dollars(5000, locale: locale)),
+          "hidden add collateral drops the \(localeID) amount")
+    let hiddenWithdraw = LoanHealthText.withdrawLine(5000, target: d("1.5"), locale: locale, privacyHidden: true)
+    check(!hiddenWithdraw.contains(LoanHealthText.dollars(5000, locale: locale)),
+          "hidden withdraw drops the \(localeID) amount")
+
+    let liq = LiquidationPrice.price(price: 1840, current: 3200, dropFraction: d("0.425"))
+    let hiddenLiq = LoanHealthText.liquidationLine(symbol: "ETH", liq, locale: locale, privacyHidden: true)
+    check(hiddenLiq.contains(LoanHealthText.hiddenFigure), "hidden liquidation redacts in \(localeID)")
+    check(!hiddenLiq.contains(LoanHealthText.dollars(1840, locale: locale)),
+          "hidden liquidation drops the \(localeID) price")
+
+    let hiddenSupply = LoanHealthText.supplyOnlyLine(name: "Aave", suppliedUSD: 1240, locale: locale, privacyHidden: true)
+    check(!hiddenSupply.contains(LoanHealthText.dollars(1240, locale: locale)),
+          "hidden supply line drops the \(localeID) amount")
+}
 check(LoanHealthText.bufferBadge(d("0.42")) == "42% buffer", "buffer badge")
 check(LoanHealthText.bufferBadge(0) == "At liquidation", "zero buffer badge")
 check(!LoanHealthText.addCollateralLine(1, target: 2).contains("\u{2014}"), "no em dash in add copy")

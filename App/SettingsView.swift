@@ -38,6 +38,8 @@ struct SettingsView: View {
     var heldAssets: [String] = []
     var spot: [String: Decimal] = [:]
     var loans: [LoanHealthReport] = []
+    /// Called after Hide balances changes so the widget snapshot can follow.
+    var onPrivacyChange: () -> Void = {}
     @AppStorage(PrivacyMode.hiddenKey) private var privacyHidden = false
     @AppStorage(PrivacyMode.shakeKey) private var shakeToHide = false
 
@@ -114,6 +116,9 @@ struct SettingsView: View {
                     Text("Stealth")
                 } footer: {
                     Text("Hides dollar and token amounts on the portfolio, loans, and the widget. The eye button on the portfolio does the same thing.")
+                }
+                .onChange(of: privacyHidden) { _, _ in
+                    onPrivacyChange()
                 }
 
                 AppLockSettingsSection()

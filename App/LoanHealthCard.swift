@@ -86,9 +86,15 @@ struct LoanHealthCard: View {
     private var liquidationLines: some View {
         VStack(alignment: .leading, spacing: 4) {
             ForEach(Array(report.liquidationPrices.enumerated()), id: \.offset) { _, item in
-                Text(LoanHealthText.liquidationLine(symbol: item.symbol, item.value))
+                let line = LoanHealthText.liquidationLine(
+                    symbol: item.symbol, item.value, privacyHidden: privacyHidden)
+                Text(line)
                     .font(.callout)
                     .foregroundStyle(Theme.ink)
+                    .blur(radius: privacyHidden && liquidationHasPrice(item.value) ? 6 : 0)
+                    .accessibilityLabel(privacyHidden && liquidationHasPrice(item.value)
+                        ? "Liquidation price hidden"
+                        : line)
             }
             Text("Each price assumes the other assets stay where they are.")
                 .font(.caption2).foregroundStyle(.tertiary)
@@ -120,23 +126,32 @@ struct LoanHealthCard: View {
             }
             .font(.callout)
 
-            privateLine(LoanHealthText.repayLine(report.repayToReach(target), target: target))
-            privateLine(LoanHealthText.addCollateralLine(report.collateralToAdd(target), target: target))
-            privateLine(LoanHealthText.withdrawLine(report.withdrawableUSD(target), target: target))
+            privateLine(
+                LoanHealthText.repayLine(report.repayToReach(target), target: target, privacyHidden: privacyHidden),
+                visible: LoanHealthText.repayLine(report.repayToReach(target), target: target)
+            )
+            privateLine(
+                LoanHealthText.addCollateralLine(report.collateralToAdd(target), target: target, privacyHidden: privacyHidden),
+                visible: LoanHealthText.addCollateralLine(report.collateralToAdd(target), target: target)
+            )
+            privateLine(
+                LoanHealthText.withdrawLine(report.withdrawableUSD(target), target: target, privacyHidden: privacyHidden),
+                visible: LoanHealthText.withdrawLine(report.withdrawableUSD(target), target: target)
+            )
         }
     }
 
-    private func privateLine(_ text: String) -> some View {
-        Text(privacyHidden ? redactMoney(in: text) : text)
+    private func privateLine(_ text: String, visible: String) -> some View {
+        Text(text)
             .font(.callout)
             .foregroundStyle(Theme.ink)
             .blur(radius: privacyHidden ? 6 : 0)
-            .accessibilityLabel(privacyHidden ? "Loan amount hidden" : text)
+            .accessibilityLabel(privacyHidden ? "Loan amount hidden" : visible)
     }
 
-    /// Keep the sentence, hide the dollar figure.
-    private func redactMoney(in text: String) -> String {
-        text.replacingOccurrences(of: #"\$[0-9,]+(?:\.[0-9]+)?"#, with: PrivacyMode.redacted, options: .regularExpression)
+    private func liquidationHasPrice(_ value: LiquidationPrice) -> Bool {
+        if case .price = value { return true }
+        return false
     }
 
     private var footer: some View {
@@ -159,9 +174,8 @@ struct LoanSupplyRow: View {
 
     var body: some View {
         let line = LoanHealthText.supplyOnlyLine(name: name, suppliedUSD: suppliedUSD)
-        let shown = privacyHidden
-            ? line.replacingOccurrences(of: #"\$[0-9,]+(?:\.[0-9]+)?"#, with: PrivacyMode.redacted, options: .regularExpression)
-            : line
+        let shown = LoanHealthText.supplyOnlyLine(
+            name: name, suppliedUSD: suppliedUSD, privacyHidden: privacyHidden)
         return HStack(spacing: 8) {
             Image(systemName: "tray.and.arrow.down")
                 .foregroundStyle(Theme.inkSecondary)
