@@ -243,8 +243,8 @@ struct HoldingDetailView: View {
             if !delegates.isEmpty {
                 let split = StakedDelegates.split(position.byAccount.map { (account: $0.accountID, qty: $0.qty) },
                                                   stakedAccounts: Set(delegates.map(\.account)))
-                statRow("Staked", "\(split.staked.formatted(.number.precision(.significantDigits(1...8)))) \(position.assetID)")
-                statRow("Liquid", "\(split.liquid.formatted(.number.precision(.significantDigits(1...8)))) \(position.assetID)")
+                statRow("Staked", "\(PrivacyMode.quantity(split.staked.formatted(.number.precision(.significantDigits(1...8))), hidden: privacyHidden)) \(position.assetID)")
+                statRow("Liquid", "\(PrivacyMode.quantity(split.liquid.formatted(.number.precision(.significantDigits(1...8))), hidden: privacyHidden)) \(position.assetID)")
                 Divider()
             }
             // The row above is the pooled total. Staked and wallet balances are
@@ -256,7 +256,7 @@ struct HoldingDetailView: View {
                         .font(.subheadline).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Text(part.qty.formatted(.number.precision(.significantDigits(1...8))))
+                    Text(PrivacyMode.quantity(part.qty.formatted(.number.precision(.significantDigits(1...8))), hidden: privacyHidden))
                         .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                 }
                 .padding(.leading, 12)

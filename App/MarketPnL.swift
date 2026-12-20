@@ -28,13 +28,22 @@ struct MarketPnL: Equatable, Sendable {
 /// deposits, not performance.
 enum MarketPnLMath {
 
-    /// Start value from the recorded or reconstructed series: the last point
-    /// strictly before `start`, else the first point on `start`.
+    /// Last series point strictly before `start`. Nil when history begins on
+    /// or after that instant.
     static func startValue(points: [(date: Date, value: Decimal)], before start: Date) -> Decimal? {
-        let earlier = points.filter { $0.date < start }.sorted { $0.date < $1.date }
-        if let last = earlier.last { return last.value }
-        let onStart = points.filter { Calendar.current.isDate($0.date, inSameDayAs: start) }
-        return onStart.sorted { $0.date < $1.date }.first?.value
+        points.filter { $0.date < start }.sorted { $0.date < $1.date }.last?.value
+    }
+
+    /// First point on the local calendar day of `start`, used only when a
+    /// rolling window has no earlier sample.
+    static func firstValue(
+        onDayOf start: Date,
+        points: [(date: Date, value: Decimal)],
+        calendar: Calendar = .current
+    ) -> Decimal? {
+        points.filter { calendar.isDate($0.date, inSameDayAs: start) }
+            .sorted { $0.date < $1.date }
+            .first?.value
     }
 
     /// USD that entered the portfolio in `(start, end]`. An acquisition is a
@@ -85,7 +94,9 @@ enum MarketPnLMath {
         )
     }
 
-    /// Today: since local midnight. Needs a start value from before today.
+    /// Today: since local midnight. Needs a real pre-midnight baseline.
+    /// A snapshot taken today is already after deposits, so using it as the
+    /// start value would count those deposits as a loss.
     static func today(
         currentNetWorth: Decimal,
         points: [(date: Date, value: Decimal)],
@@ -111,6 +122,7 @@ enum MarketPnLMath {
     ) -> MarketPnL? {
         guard let start = calendar.date(byAdding: .day, value: -7, to: now) else { return nil }
         let startValue = startValue(points: points, before: start)
+            ?? firstValue(onDayOf: start, points: points, calendar: calendar)
             ?? points.filter { $0.date <= start }.sorted { $0.date < $1.date }.last?.value
         guard let startValue else { return nil }
         let deposits = netDeposits(flows: flows, from: start, to: now, spot: spot)

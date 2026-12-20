@@ -50,4 +50,11 @@ enum RefreshGate {
             return .run(forceWallet: false)
         }
     }
+
+    /// Launch already fetched the market page through `catalog.load()`.
+    /// Reloading immediately would spend a second request on the same quotes.
+    static func shouldReloadCatalog(trigger: RefreshTrigger, loadedOnce: Bool) -> Bool {
+        if trigger == .launch && loadedOnce { return false }
+        return true
+    }
 }

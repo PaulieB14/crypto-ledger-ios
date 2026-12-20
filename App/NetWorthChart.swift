@@ -30,13 +30,19 @@ extension Array where Element == NetWorthPoint {
 struct NetWorthChart: View {
     private let points: [NetWorthPoint]
     private let onScrub: ((NetWorthPoint?) -> Void)?
+    private let privacyHidden: Bool
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selected: NetWorthPoint?
 
-    init(points: [NetWorthPoint], onScrub: ((NetWorthPoint?) -> Void)? = nil) {
+    init(
+        points: [NetWorthPoint],
+        privacyHidden: Bool = false,
+        onScrub: ((NetWorthPoint?) -> Void)? = nil
+    ) {
         self.points = points
+        self.privacyHidden = privacyHidden
         self.onScrub = onScrub
     }
 
@@ -109,8 +115,16 @@ struct NetWorthChart: View {
         .chartYAxis {
             AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
                 AxisGridLine().foregroundStyle(Theme.hairline)
-                AxisValueLabel().font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(Theme.inkSecondary)
+                if privacyHidden {
+                    AxisValueLabel {
+                        Text(PrivacyMode.redacted)
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Theme.inkSecondary)
+                    }
+                } else {
+                    AxisValueLabel().font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Theme.inkSecondary)
+                }
             }
         }
         .chartXAxis {
@@ -129,12 +143,16 @@ struct NetWorthChart: View {
             }
         }
         .accessibilityLabel("Net worth over time")
-        .accessibilityValue(points.last.map { $0.value.formatted(.currency(code: "USD")) } ?? "No history")
+        .accessibilityValue(privacyHidden
+            ? "hidden"
+            : (points.last.map { $0.value.formatted(.currency(code: "USD")) } ?? "No history"))
     }
 
     private func readout(_ p: NetWorthPoint) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(p.value, format: .currency(code: "USD").precision(.fractionLength(0)))
+            Text(privacyHidden
+                 ? PrivacyMode.redacted
+                 : p.value.formatted(.currency(code: "USD").precision(.fractionLength(0))))
                 .font(.figure(14, .medium)).foregroundStyle(Theme.ink)
             Text(p.date, format: .dateTime.month(.abbreviated).day().hour().minute())
                 .font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.inkSecondary)
