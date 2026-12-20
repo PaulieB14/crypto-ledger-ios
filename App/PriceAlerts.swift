@@ -1,7 +1,11 @@
 import Foundation
 import Observation
+import LedgerCore
 #if os(iOS)
 import UserNotifications
+#endif
+#if canImport(WidgetKit)
+import WidgetKit
 #endif
 
 /// Local JSON persistence for alerts, alongside `LedgerStore`.
@@ -196,13 +200,90 @@ enum LoanAlertChecker {
     /// discovery sweep, nothing written to the ledger), then evaluate.
     @discardableResult
     static func runOnce() async -> Int {
-        guard LoanAlertStorage.loadSettings().anyEnabled else { return 0 }
         let entries = LedgerStore.load()
         guard !entries.isEmpty else { return 0 }
         let read = await HoldingsRefresh.readLoanHealth(entries: entries)
+        let worth: Decimal?
+        if read.asked {
+            worth = WidgetSnapshotRefresh.publish(reports: read.reports, entries: entries)
+        } else {
+            worth = WidgetSnapshotRefresh.publishKeepingLoans(entries: entries)
+        }
+        DailySummary.consider(
+            netWorth: worth,
+            lowestHealth: read.reports.compactMap(\.healthFactor).min(),
+            privacyHidden: PrivacyMode.isHidden
+        )
+        guard LoanAlertStorage.loadSettings().anyEnabled else { return 0 }
         guard read.asked else { return 0 }
         let messages = LoanAlertStorage.process(read.reports.map(\.observation), closed: read.closed)
         messages.forEach(Notifier.fire)
         return messages.count
+    }
+}
+
+extension DailySummary {
+    static func consider(
+        netWorth: Decimal?,
+        lowestHealth: Decimal?,
+        privacyHidden: Bool,
+        defaults: UserDefaults = .standard,
+        now: Date = Date()
+    ) {
+        let settings = LoanAlertStorage.loadSettings(defaults)
+        let last = defaults.object(forKey: lastSentKey) as? Date
+        guard shouldSend(enabled: settings.dailySummaryEnabled, lastSent: last, now: now) else { return }
+        let note = message(netWorth: netWorth, lowestHealth: lowestHealth, privacyHidden: privacyHidden)
+        Notifier.fire(note)
+        defaults.set(now, forKey: lastSentKey)
+    }
+}
+
+/// Read-only widget update from a background check. Does not rewrite the ledger.
+enum WidgetSnapshotRefresh {
+    @discardableResult
+    static func publish(reports: [LoanHealthReport], entries: [LedgerEntry] = []) -> Decimal? {
+        let previous = LoanHealthSnapshot.load()
+        var worth = previous?.netWorthUSD
+        if !entries.isEmpty, let cached = CoinCache.load() {
+            var spot: [String: Decimal] = [:]
+            for coin in cached.coins where spot[coin.symbol] == nil { spot[coin.symbol] = coin.priceUSD }
+            worth = PortfolioEngine().snapshot(entries: entries, spot: spot).netWorthUSD
+        }
+        LoanHealthSnapshot(
+            loans: reports.compactMap(\.snapshotLoan),
+            updatedAt: Date(),
+            supplyOnly: reports.filter { $0.suppliedUSD != nil }.count,
+            netWorthUSD: worth,
+            privacyHidden: PrivacyMode.isHidden
+        ).save()
+        reloadTimelines()
+        return worth
+    }
+
+    @discardableResult
+    static func publishKeepingLoans(entries: [LedgerEntry]) -> Decimal? {
+        let previous = LoanHealthSnapshot.load()
+        var worth = previous?.netWorthUSD
+        if !entries.isEmpty, let cached = CoinCache.load() {
+            var spot: [String: Decimal] = [:]
+            for coin in cached.coins where spot[coin.symbol] == nil { spot[coin.symbol] = coin.priceUSD }
+            worth = PortfolioEngine().snapshot(entries: entries, spot: spot).netWorthUSD
+        }
+        LoanHealthSnapshot(
+            loans: previous?.loans ?? [],
+            updatedAt: Date(),
+            supplyOnly: previous?.supplyOnly,
+            netWorthUSD: worth,
+            privacyHidden: PrivacyMode.isHidden
+        ).save()
+        reloadTimelines()
+        return worth
+    }
+
+    static func reloadTimelines() {
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
     }
 }

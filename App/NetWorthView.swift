@@ -11,6 +11,9 @@ struct NetWorthView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var store = PortfolioStore.live()
     @State private var catalog = CoinCatalog()
+    @State private var refresher = RefreshCoordinator()
+    @AppStorage(PrivacyMode.hiddenKey) private var privacyHidden = false
+    @AppStorage(PrivacyMode.shakeKey) private var shakeToHide = false
     /// Light/dark override. `.system` is the default and stores nothing.
     @AppStorage("appearance") private var appearance: Appearance = .system
     /// Holdings-list cutoff. Off until the person picks one. The total is not filtered.
@@ -66,10 +69,23 @@ struct NetWorthView: View {
                     imageURL: catalog.imageURL(for: position.assetID),
                     coinID: position.assetID == "BTC" ? "bitcoin" : catalog.coinID(for: position.assetID),
                     alerts: alerts,
-                    store: store)
+                    store: store,
+                    privacyHidden: privacyHidden)
             }
             #endif
             .toolbar {
+                #if os(iOS)
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        privacyHidden.toggle()
+                        store.publishWidgetSnapshot()
+                    } label: {
+                        Label(privacyHidden ? "Show balances" : "Hide balances",
+                              systemImage: privacyHidden ? "eye.slash" : "eye")
+                    }
+                    .accessibilityLabel(privacyHidden ? "Show balances" : "Hide balances")
+                }
+                #endif
                 ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Section("Add what you own") {
@@ -148,7 +164,8 @@ struct NetWorthView: View {
                              onRestoreLedger: { store.restoreLedger($0) },
                              alerts: alerts,
                              heldAssets: Array(Set((store.snapshot?.positions ?? []).filter { !$0.isLiability }.map(\.assetID))).sorted(),
-                             spot: catalog.spotMap)
+                             spot: catalog.spotMap,
+                             loans: store.loanHealth)
             }
             .task {
                 alerts.load()
@@ -161,45 +178,49 @@ struct NetWorthView: View {
                 #endif
                 await catalog.load()
                 store.refreshPrices(from: catalog.spotMap)
-                alerts.evaluate(spot: catalog.spotMap)
-                await store.reconstructHistory(coinIDBySymbol: catalog.coinIDMap())
-                // Long-tail coins load after the screen is already useful.
-                await catalog.extendCoverage()
-                store.refreshPrices(from: catalog.spotMap)
-                // Staked amounts, wallet balances, and prices for tokens the
-                // catalog cannot see. Last, because it is the slowest and the
-                // screen is already correct without it.
-                await store.refreshHoldings()
+                store.markPricesUpdated(at: catalog.lastUpdated ?? Date(), source: catalog.source)
+                await refresher.refresh(trigger: .launch, catalog: catalog, store: store, alerts: alerts)
             }
             .onChange(of: scenePhase) { _, phase in
-                // Returning to the app is a good moment to re-price and re-check
-                // alerts against the latest quotes.
                 #if DEBUG
                 if DemoSeed.isEnabled { return }
                 #endif
+                if phase == .background || phase == .inactive {
+                    refresher.noteBackgrounded()
+                }
                 if phase == .active {
                     Task {
-                        await catalog.reload()
-                        store.refreshPrices(from: catalog.spotMap)
-                        alerts.evaluate(spot: catalog.spotMap)
-                        // Vaults kept earning while the app was backgrounded.
-                        await store.refreshHoldings()
-                        // Belt-and-braces: the store rebuilds the series itself
-                        // whenever the ledger changes, but if the very first
-                        // catalog load failed there is no symbol→id map yet and
-                        // the chart would stay empty until a relaunch.
-                        await store.reconstructHistory(coinIDBySymbol: catalog.coinIDMap())
+                        await refresher.refresh(trigger: .foreground, catalog: catalog, store: store, alerts: alerts)
                     }
                 }
             }
+            #if os(iOS)
+            .background {
+                if shakeToHide {
+                    ShakeDetector {
+                        privacyHidden.toggle()
+                        store.publishWidgetSnapshot()
+                    }
+                    .frame(width: 0, height: 0)
+                }
+            }
+            #endif
         }
         .tint(Theme.amber)
         // Applied here rather than on the App scene so the MacPreview harness
-        // exercises it — that harness does not compile CryptoLedgerApp.swift,
+        // exercises it. that harness does not compile CryptoLedgerApp.swift,
         // so anything put there is checked only by CI.
         .preferredColorScheme(appearance.colorScheme)
         .onChange(of: smallBalancePreset) { _, _ in smallBalanceShowingAll = false }
         .onChange(of: smallBalanceCustom) { _, _ in smallBalanceShowingAll = false }
+    }
+
+    private var demoWhatIfDrop: Double {
+        #if DEBUG
+        DemoSeed.isEnabled && DemoSeed.screen == "whatif" ? 0.25 : 0
+        #else
+        0
+        #endif
     }
 
     #if DEBUG
@@ -208,8 +229,9 @@ struct NetWorthView: View {
     /// rows across the $10 line.
     private func openDemoScreen() async {
         switch DemoSeed.screen {
-        case "btc":
-            if let btc = store.snapshot?.positions.first(where: { $0.assetID == "BTC" && !$0.isLiability }) {
+        case "btc", "gains":
+            if DemoSeed.screen == "btc",
+               let btc = store.snapshot?.positions.first(where: { $0.assetID == "BTC" && !$0.isLiability }) {
                 demoPosition = btc
             }
         case "import":
@@ -256,14 +278,28 @@ struct NetWorthView: View {
                 // quietly valuing the portfolio at a stale or missing quote.
                 PriceStatusBanner(catalog: catalog)
 
-                HeroCard(snapshot: s, points: store.historyPoints)
+                if !refresher.holdingNotice.isEmpty {
+                    HoldingUpdateBanner(lines: refresher.holdingNotice) {
+                        refresher.clearHoldingNotice()
+                    }
+                }
+
+                HeroCard(snapshot: s, points: store.historyPoints,
+                         isRefreshing: refresher.isRefreshing,
+                         lastUpdatedAt: store.lastUpdatedAt ?? catalog.lastUpdated,
+                         usingCachedPrices: catalog.source == .cache,
+                         todayPnL: store.todayPnL,
+                         weekPnL: store.weekPnL,
+                         privacyHidden: privacyHidden)
 
                 // Under the total, not inside it. A reference the person opens
                 // on purpose. It does not read the portfolio.
                 MarketCycleCard()
 
                 ForEach(store.loanHealth) { report in
-                    LoanStateView(report: report)
+                    LoanStateView(report: report, privacyHidden: privacyHidden,
+                                  initialDrop: demoWhatIfDrop)
+                        .id("loan")
                 }
 
                 if !store.newLoans.isEmpty {
@@ -277,10 +313,17 @@ struct NetWorthView: View {
                 holdingsCard(s)
                     .id("holdings")
                 realizedCard(s)
+                    .id("gains")
             }
             .padding(16)
             .frame(maxWidth: 620)
             .frame(maxWidth: .infinity)
+        }
+        .refreshable {
+            #if DEBUG
+            if DemoSeed.isEnabled { return }
+            #endif
+            await refresher.refresh(trigger: .pullToRefresh, catalog: catalog, store: store, alerts: alerts)
         }
         .background(backdrop)
         #if DEBUG
@@ -292,14 +335,17 @@ struct NetWorthView: View {
     #if DEBUG
     private func scrollDemoIfNeeded(_ proxy: ScrollViewProxy) {
         guard DemoSeed.isEnabled else { return }
-        let anchor: UnitPoint? = switch DemoSeed.screen {
-        case "dust": .top
-        case "shown": .bottom
+        let target: (String, UnitPoint)? = switch DemoSeed.screen {
+        case "dust": ("holdings", .top)
+        case "shown": ("holdings-note", .bottom)
+        case "staking": ("holdings", .top)
+        case "loan", "whatif": ("loan", .top)
+        case "gains": ("gains", .bottom)
         default: nil
         }
-        guard let anchor else { return }
+        guard let target else { return }
         DispatchQueue.main.async {
-            proxy.scrollTo(DemoSeed.screen == "shown" ? "holdings-note" : "holdings", anchor: anchor)
+            proxy.scrollTo(target.0, anchor: target.1)
         }
     }
     #endif
@@ -315,7 +361,7 @@ struct NetWorthView: View {
                         HStack {
                             Text("\(p.protocolName) \(p.chainLabel)").fontWeight(.semibold)
                             Spacer()
-                            Text(p.netUSD, format: .currency(code: "USD")).monospacedDigit()
+                            PrivateFigure(text: p.netUSD.formatted(.currency(code: "USD")), hidden: privacyHidden)
                         }
                         Text(newLoanCaption(p)).font(.caption).foregroundStyle(.secondary)
                         let dup = Lending.overlap(p, manualDebts: store.manualDebtSymbols)
@@ -386,10 +432,12 @@ struct NetWorthView: View {
                                                   imageURL: catalog.imageURL(for: p.assetID),
                                                   coinID: catalog.coinID(for: p.assetID),
                                                   alerts: alerts,
-                                                  store: store)
+                                                  store: store,
+                                                  privacyHidden: privacyHidden)
                             } label: {
                                 HoldingRow(position: p, imageURL: catalog.imageURL(for: p.assetID),
-                                           stakedWith: StakedDelegates.delegates(symbol: p.assetID, accounts: store.heldAccounts(assetID: p.assetID)))
+                                           stakedWith: StakedDelegates.delegates(symbol: p.assetID, accounts: store.heldAccounts(assetID: p.assetID)),
+                                           privacyHidden: privacyHidden)
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
@@ -495,18 +543,23 @@ struct NetWorthView: View {
             AssetBadge(symbol: "USD")
             Text("Cash").fontWeight(.medium)
             Spacer()
-            Text(USDFormat.display(cash))
-                .font(.figure(16, .medium))
-                .monospacedDigit()
-                .foregroundStyle(Theme.ink)
+            PrivateFigure(text: USDFormat.display(cash), hidden: privacyHidden,
+                          font: .figure(16, .medium), color: Theme.ink)
         }
         .padding(.vertical, 10)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Cash, \(USDFormat.exact(cash))")
+        .accessibilityLabel("Cash, \(PrivacyMode.accessibilityMoney(USDFormat.exact(cash), hidden: privacyHidden))")
     }
 
     private func realizedCard(_ s: PortfolioSnapshot) -> some View {
-        Card(title: "Realized gains", systemImage: "chart.line.uptrend.xyaxis") {
+        let unrealized = UnrealizedPnLMath.aggregate(s.positions.map {
+            UnrealizedHolding(costBasisUSD: $0.costBasisUSD, marketValueUSD: $0.marketValueUSD, isLiability: $0.isLiability)
+        })
+        return Card(title: "Profit & loss", systemImage: "chart.line.uptrend.xyaxis") {
+            unrealizedBlock(unrealized)
+            Hairline()
+            Text("REALIZED")
+                .font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
             stat("Short term", s.realizedShortTermUSD)
             Hairline()
             stat("Long term", s.realizedLongTermUSD)
@@ -522,13 +575,50 @@ struct NetWorthView: View {
         }
     }
 
+    private func unrealizedBlock(_ pnl: UnrealizedPnL) -> some View {
+        let up = pnl.amountUSD >= 0
+        let pct = pnl.fraction.map { abs(($0 as NSDecimalNumber).doubleValue) * 100 }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("TOTAL UNREALIZED")
+                .font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                PrivateFigure(
+                    text: (up ? "+" : "-") + USDFormat.exact(abs(pnl.amountUSD)),
+                    hidden: privacyHidden,
+                    font: .figure(22, .medium),
+                    color: up ? Theme.gain : Theme.loss
+                )
+                if let pct {
+                    Text(privacyHidden ? PrivacyMode.redacted : "\(up ? "+" : "-")\(pct.formatted(.number.precision(.fractionLength(2))))%")
+                        .font(.figure(15, .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(up ? Theme.gain : Theme.loss)
+                        .blur(radius: privacyHidden ? 6 : 0)
+                }
+                Spacer(minLength: 0)
+            }
+            if let caption = pnl.missingPriceCaption {
+                Text(caption)
+                    .font(.caption2)
+                    .foregroundStyle(Theme.inkSecondary)
+            } else if pnl.pricedHoldings == 0 {
+                Text("Enter a purchase price to see unrealized gain or loss.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(privacyHidden
+            ? "Total unrealized hidden"
+            : "Total unrealized \(pnl.amountUSD.formatted(.currency(code: "USD")))")
+    }
+
     private func stat(_ label: String, _ value: Decimal) -> some View {
         HStack {
             Text(label).foregroundStyle(.secondary)
             Spacer()
-            Text(value, format: .currency(code: "USD"))
-                .monospacedDigit()
-                .foregroundStyle(value >= 0 ? Theme.ink : Theme.loss)
+            PrivateFigure(text: value.formatted(.currency(code: "USD")), hidden: privacyHidden,
+                          color: value >= 0 ? Theme.ink : Theme.loss)
         }
         .padding(.vertical, 4)
     }
@@ -598,7 +688,7 @@ struct NetWorthView: View {
                 walletImportButton
 
                 // Live market prices, with no input required. A fresh install is
-                // a working app from the first second — no sample data, nothing
+                // a working app from the first second. no sample data, nothing
                 // fabricated, just the real market.
                 MarketsCard(catalog: catalog) { coin in
                     pendingAsset = coin.symbol
@@ -631,7 +721,7 @@ struct NetWorthView: View {
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Import from a wallet").font(.headline).foregroundStyle(.primary)
-                    Text("Paste an address — Argus fills in step 1 for you, across chains.")
+                    Text("Paste an address. Argus fills in step 1 for you, across chains.")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -648,7 +738,7 @@ struct NetWorthView: View {
     }
 
     /// A single tap-to-start onboarding row. The number encodes a real
-    /// progression — easiest first, most complete last.
+    /// progression. easiest first, most complete last.
     private func onRamp(_ number: Int, _ title: String, _ subtitle: String,
                         action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -688,6 +778,12 @@ struct NetWorthView: View {
 private struct HeroCard: View {
     let snapshot: PortfolioSnapshot
     let points: [NetWorthPoint]
+    var isRefreshing: Bool = false
+    var lastUpdatedAt: Date?
+    var usingCachedPrices: Bool = false
+    var todayPnL: MarketPnL?
+    var weekPnL: MarketPnL?
+    var privacyHidden: Bool = false
 
     @State private var scrubbed: NetWorthPoint?
     /// Grows with Dynamic Type, then the line shrinks rather than wrapping the total.
@@ -697,19 +793,14 @@ private struct HeroCard: View {
     private var currentValue: Double {
         scrubbed?.value ?? (snapshot.netWorthUSD as NSDecimalNumber).doubleValue
     }
-    private var openValue: Double { points.first?.value ?? currentValue }
-    private var delta: Double { currentValue - openValue }
-    private var pct: Double { openValue != 0 ? delta / openValue * 100 : 0 }
-    private var up: Bool { delta >= 0 }
-    private var dateline: Date { scrubbed?.date ?? snapshot.asOf }
+    private var dateline: Date { scrubbed?.date ?? lastUpdatedAt ?? snapshot.asOf }
     private var unpricedCount: Int {
         snapshot.assetsMissingPrice.count + snapshot.unpricedAcquisitions.count
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            // Header: freshness dot + rubric, with the editorial dateline.
-            HStack {
+            HStack(alignment: .center, spacing: 8) {
                 HStack(spacing: 6) {
                     Circle().fill(Theme.amber).frame(width: 7, height: 7)
                         .accessibilityHidden(true)
@@ -718,20 +809,30 @@ private struct HeroCard: View {
                         .tracking(0.8)
                         .foregroundStyle(Theme.inkSecondary)
                 }
+                if isRefreshing {
+                    UpdatingPill()
+                }
                 Spacer()
-                Text("as of \(dateline, format: .dateTime.hour().minute())")
+                Text("Updated \(dateline, format: .dateTime.hour().minute())")
                     .font(.editorial(12)).foregroundStyle(Theme.inkSecondary)
             }
 
-            // The figure — neutral Ink, never colored; a dagger if we exclude anything.
-            // Exact dollars, not a compact abbreviation: this is the number people trust.
+            if usingCachedPrices {
+                Text("Showing cached prices from the last successful update.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+
             HStack(alignment: .top, spacing: 1) {
-                Text(currentValue, format: .currency(code: "USD"))
+                Text(privacyHidden ? PrivacyMode.redacted : currentValue.formatted(.currency(code: "USD")))
                     .font(.figure(heroSize, .medium)).monospacedDigit()
                     .contentTransition(.numericText())
                     .foregroundStyle(Theme.ink)
+                    .blur(radius: privacyHidden ? 10 : 0)
                     .minimumScaleFactor(0.5).lineLimit(1)
                     .dynamicTypeSize(.xSmall ... .accessibility2)
+                    .accessibilityLabel(PrivacyMode.accessibilityMoney(
+                        currentValue.formatted(.currency(code: "USD")), hidden: privacyHidden))
                 if unpricedCount > 0 {
                     Text("†")
                         .font(.figure(18))
@@ -740,40 +841,13 @@ private struct HeroCard: View {
                 }
             }
 
-            // Delta — the only place color is spent on the headline.
-            //
-            // This is the change in TRACKED NET WORTH since the first point on
-            // the chart, which is not the same thing as investment performance:
-            // it counts every holding you added along the way. On a new
-            // portfolio that makes it enormous and green — a real one read
-            // "+$165,434.01 +258.55%" while the BTC row underneath it showed
-            // +$24.99 unrealized, because the implied cost basis ($63,985) was
-            // less than BTC's basis alone ($114,783).
-            //
-            // Unlabelled, under the words NET WORTH, that reads as a return.
-            // It has to say what it measures and over what period, or it is a
-            // performance claim the app cannot support.
-            if points.count >= 2 {
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Image(systemName: up ? "chevron.up" : "chevron.down")
-                            .font(.system(size: 11, weight: .bold))
-                            .accessibilityHidden(true)
-                        Text(USDFormat.display(abs(delta))).monospacedDigit()
-                        Text("\(up ? "+" : "-")\(abs(pct), format: .number.precision(.fractionLength(2)))%")
-                            .monospacedDigit()
-                    }
-                    .font(.figure(deltaSize, .medium))
-                    .foregroundStyle(up ? Theme.gain : Theme.loss)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(up ? "Up" : "Down") \(abs(delta).formatted(.currency(code: "USD"))), \(abs(pct).formatted(.number.precision(.fractionLength(2)))) percent")
-
-                    if let since = points.first?.date {
-                        Text("Change in tracked value since \(since, format: .dateTime.day().month(.abbreviated)). Includes holdings you added.")
-                            .font(.caption2)
-                            .foregroundStyle(Theme.inkSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+            // Market PnL, with deposits taken out. Today and 7d sit side by
+            // side so a new holding cannot masquerade as a gain.
+            if todayPnL != nil || weekPnL != nil {
+                HStack(alignment: .top, spacing: 18) {
+                    if let todayPnL { pnlColumn("Today", todayPnL) }
+                    if let weekPnL { pnlColumn("7d", weekPnL) }
+                    Spacer(minLength: 0)
                 }
             }
 
@@ -792,9 +866,41 @@ private struct HeroCard: View {
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(Theme.hairline, lineWidth: 1))
         .accessibilityElement(children: .contain)
+        .animation(.snappy, value: snapshot.netWorthUSD)
     }
 
-    // 100%-stacked hairline allocation bar — cash vs crypto.
+    private func pnlColumn(_ title: String, _ pnl: MarketPnL) -> some View {
+        let up = pnl.amountUSD >= 0
+        let pct = pnl.fraction.map { abs(($0 as NSDecimalNumber).doubleValue) * 100 }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(title.uppercased())
+                .font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
+            HStack(spacing: 6) {
+                Image(systemName: up ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 11, weight: .bold))
+                    .accessibilityHidden(true)
+                Text(privacyHidden ? PrivacyMode.redacted : USDFormat.display(abs(pnl.amountUSD)))
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+                if let pct {
+                    Text("\(up ? "+" : "-")\(pct, format: .number.precision(.fractionLength(2)))%")
+                        .monospacedDigit()
+                }
+            }
+            .font(.figure(deltaSize, .medium))
+            .foregroundStyle(up ? Theme.gain : Theme.loss)
+            .blur(radius: privacyHidden ? 6 : 0)
+            Text("Market move, deposits excluded")
+                .font(.caption2)
+                .foregroundStyle(Theme.inkSecondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(privacyHidden
+            ? "\(title) market change hidden"
+            : "\(title) \(up ? "up" : "down") \(abs(pnl.amountUSD).formatted(.currency(code: "USD")))")
+    }
+
+    // 100%-stacked hairline allocation bar. Cash vs crypto.
     private var allocationBar: some View {
         let cash = max(0, (snapshot.cashUSD as NSDecimalNumber).doubleValue)
         let crypto = max(0, (snapshot.cryptoValueUSD as NSDecimalNumber).doubleValue)
@@ -827,9 +933,10 @@ private struct HeroCard: View {
         HStack(spacing: 6) {
             RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
             Text(label).font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
-            Text(USDFormat.display(value, fractionDigits: 0...0))
+            Text(privacyHidden ? PrivacyMode.redacted : USDFormat.display(value, fractionDigits: 0...0))
                 .font(.figure(12)).monospacedDigit().foregroundStyle(Theme.ink)
-                .accessibilityLabel(value.formatted(.currency(code: "USD")))
+                .blur(radius: privacyHidden ? 6 : 0)
+                .accessibilityLabel(PrivacyMode.accessibilityMoney(value.formatted(.currency(code: "USD")), hidden: privacyHidden))
         }
     }
 }
@@ -841,14 +948,16 @@ private struct HoldingRow: View {
     var imageURL: URL?
     /// Orchestrators / indexers this asset is delegated to (one per account).
     var stakedWith: [StakedDelegate] = []
+    var privacyHidden: Bool = false
 
     var body: some View {
         HStack(spacing: 12) {
             AssetBadge(symbol: position.assetID, imageURL: imageURL)
             VStack(alignment: .leading, spacing: 2) {
                 Text(position.assetID).fontWeight(.semibold)
-                Text(position.qty.formatted(.number.precision(.significantDigits(1...8))))
+                Text(PrivacyMode.quantity(position.qty.formatted(.number.precision(.significantDigits(1...8))), hidden: privacyHidden))
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    .blur(radius: privacyHidden ? 5 : 0)
                 // One row per asset, so staked ETH and wallet ETH share one
                 // row. Without this line the merged total looks like a single
                 // wallet balance, which is the wrong story.
@@ -885,17 +994,21 @@ private struct HoldingRow: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 if let value = position.marketValueUSD {
-                    Text(USDFormat.display(position.isLiability ? -value : value))
+                    Text(PrivacyMode.money(USDFormat.display(position.isLiability ? -value : value), hidden: privacyHidden))
                         .font(.figure(16, .medium))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(Theme.ink)
+                        .blur(radius: privacyHidden ? 6 : 0)
                 } else {
                     Text("No price").foregroundStyle(.secondary)
                 }
                 if let unrealized = position.unrealizedUSD {
-                    Text(USDFormat.display(unrealized))
+                    Text(PrivacyMode.money(USDFormat.display(unrealized), hidden: privacyHidden))
                         .font(.caption).monospacedDigit()
+                        .contentTransition(.numericText())
                         .foregroundStyle(unrealized >= 0 ? Theme.gain : Theme.loss)
+                        .blur(radius: privacyHidden ? 5 : 0)
                 }
             }
             Image(systemName: "chevron.right")
@@ -909,16 +1022,18 @@ private struct HoldingRow: View {
     }
 
     private var accessibilityLabel: String {
-        var parts = [position.assetID, position.qty.formatted(.number.precision(.significantDigits(1...8)))]
+        var parts = [position.assetID, PrivacyMode.accessibilityMoney(
+            position.qty.formatted(.number.precision(.significantDigits(1...8))), hidden: privacyHidden)]
         if position.isLiability { parts.append("debt") }
         if let value = position.marketValueUSD {
-            parts.append(USDFormat.exact(position.isLiability ? -value : value))
+            parts.append(PrivacyMode.accessibilityMoney(
+                USDFormat.exact(position.isLiability ? -value : value), hidden: privacyHidden))
         } else {
             parts.append("no price")
         }
         if let unrealized = position.unrealizedUSD {
             let word = unrealized >= 0 ? "unrealized gain" : "unrealized loss"
-            parts.append("\(word) \(USDFormat.exact(abs(unrealized)))")
+            parts.append("\(word) \(PrivacyMode.accessibilityMoney(USDFormat.exact(abs(unrealized)), hidden: privacyHidden))")
         }
         if let hf = position.healthFactor {
             parts.append("health \(hf.formatted(.number.precision(.fractionLength(2))))")
@@ -927,6 +1042,55 @@ private struct HoldingRow: View {
     }
     static func compact(_ q: Decimal) -> String {
         q.formatted(.number.notation(.compactName).precision(.significantDigits(1...4)))
+    }
+}
+
+/// Short note when a refresh rewrote staking or wallet balances.
+private struct HoldingUpdateBanner: View {
+    let lines: [String]
+    var onDismiss: () -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .foregroundStyle(Theme.amber)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(lines.count == 1 ? "A balance updated" : "\(lines.count) balances updated")
+                    .font(.footnote.weight(.semibold))
+                ForEach(lines.prefix(3), id: \.self) { line in
+                    Text(line).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 8)
+            Button("OK", action: onDismiss)
+                .font(.footnote.weight(.semibold))
+                .buttonStyle(.plain)
+                .foregroundStyle(Theme.amber)
+        }
+        .padding(14)
+        .background(Theme.amber.opacity(0.10), in: RoundedRectangle(cornerRadius: 14))
+        .task {
+            try? await Task.sleep(for: .seconds(8))
+            onDismiss()
+        }
+    }
+}
+
+/// Quiet refresh indicator next to the hero header.
+private struct UpdatingPill: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            ProgressView()
+                .controlSize(.mini)
+            Text("Updating...")
+                .font(.caption2.weight(.semibold))
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(Theme.amber.opacity(0.12), in: Capsule())
+        .foregroundStyle(Theme.inkSecondary)
+        .accessibilityLabel("Updating portfolio")
     }
 }
 

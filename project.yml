@@ -68,6 +68,7 @@ targets:
         excludes:
           - "*.entitlements"
       - path: App/LoanHealth.swift
+      - path: App/PrivacyMode.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.paulbarba.cryptoledger.widget

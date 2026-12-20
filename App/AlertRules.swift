@@ -110,9 +110,52 @@ struct LoanAlertSettings: Codable, Equatable, Sendable {
     /// Quiet by default: tell the user only after several failed checks in a row.
     var unreachableEnabled = false
     var unreachableAfter = 3
+    /// Per-loan health floors, keyed by loan id. Missing keys use `healthThreshold`.
+    var perLoanThresholds: [String: Decimal] = [:]
+    /// Optional morning summary of net worth and the lowest health factor.
+    var dailySummaryEnabled = false
 
     static let suggestedThreshold = Decimal(string: "1.5")!
-    var anyEnabled: Bool { healthEnabled || proximityEnabled || unreachableEnabled }
+    var anyEnabled: Bool { healthEnabled || proximityEnabled || unreachableEnabled || dailySummaryEnabled }
+
+    func threshold(for loanID: String) -> Decimal {
+        perLoanThresholds[loanID] ?? healthThreshold
+    }
+
+    init(healthEnabled: Bool = false,
+         healthThreshold: Decimal = Decimal(string: "1.5")!,
+         proximityEnabled: Bool = false,
+         proximityFraction: Decimal = Decimal(string: "0.2")!,
+         unreachableEnabled: Bool = false,
+         unreachableAfter: Int = 3,
+         perLoanThresholds: [String: Decimal] = [:],
+         dailySummaryEnabled: Bool = false) {
+        self.healthEnabled = healthEnabled
+        self.healthThreshold = healthThreshold
+        self.proximityEnabled = proximityEnabled
+        self.proximityFraction = proximityFraction
+        self.unreachableEnabled = unreachableEnabled
+        self.unreachableAfter = unreachableAfter
+        self.perLoanThresholds = perLoanThresholds
+        self.dailySummaryEnabled = dailySummaryEnabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case healthEnabled, healthThreshold, proximityEnabled, proximityFraction
+        case unreachableEnabled, unreachableAfter, perLoanThresholds, dailySummaryEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        healthEnabled = try c.decodeIfPresent(Bool.self, forKey: .healthEnabled) ?? false
+        healthThreshold = try c.decodeIfPresent(Decimal.self, forKey: .healthThreshold) ?? Decimal(string: "1.5")!
+        proximityEnabled = try c.decodeIfPresent(Bool.self, forKey: .proximityEnabled) ?? false
+        proximityFraction = try c.decodeIfPresent(Decimal.self, forKey: .proximityFraction) ?? Decimal(string: "0.2")!
+        unreachableEnabled = try c.decodeIfPresent(Bool.self, forKey: .unreachableEnabled) ?? false
+        unreachableAfter = try c.decodeIfPresent(Int.self, forKey: .unreachableAfter) ?? 3
+        perLoanThresholds = try c.decodeIfPresent([String: Decimal].self, forKey: .perLoanThresholds) ?? [:]
+        dailySummaryEnabled = try c.decodeIfPresent(Bool.self, forKey: .dailySummaryEnabled) ?? false
+    }
 }
 
 /// One loan as the alert engine sees it. Built from a `LoanHealthReport`, so it
@@ -217,15 +260,16 @@ enum LoanAlertRules {
                 loan.failures = 0
                 loan.unreachableSent = false
 
-                // Health factor.
+                // Health factor. A per-loan floor wins over the global one.
                 if settings.healthEnabled {
-                    if !loan.healthFired, health < settings.healthThreshold {
+                    let floor = settings.threshold(for: obs.id)
+                    if !loan.healthFired, health < floor {
                         loan.healthFired = true
                         messages.append(AlertMessage(
                             id: "health:\(obs.id)",
                             title: "\(obs.name) health is low",
-                            body: "Health factor is \(LoanHealthText.healthNumber(health)), below your \(LoanHealthText.healthNumber(settings.healthThreshold)) alert."))
-                    } else if loan.healthFired, health >= settings.healthThreshold + healthHysteresis {
+                            body: "Health factor is \(LoanHealthText.healthNumber(health)), below your \(LoanHealthText.healthNumber(floor)) alert."))
+                    } else if loan.healthFired, health >= floor + healthHysteresis {
                         loan.healthFired = false
                     }
                 } else {

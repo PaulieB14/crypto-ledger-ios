@@ -12,17 +12,17 @@ struct HelpView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     header
 
-                    section("Three ways to add — easiest first") {
+                    section("Three ways to add, easiest first") {
                         step(1, "Add holding",
                              "The quick way. Choose a coin and type how much you own. "
-                             + "Cost and date default to today, so leaving them alone starts your gains from now — set them to what you paid and when if you know. "
+                             + "Cost and date default to today, so leaving them alone starts your gains from now. Set them to what you paid and when if you know. "
                              + "Perfect if you just want to see your net worth.")
                         step(2, "Add transaction",
                              "Log individual buys, sells, deposits, and coins you received. "
                              + "This is what tracks your cost basis and real gains over time.")
                         step(3, "Import a CSV",
                              "The fastest way to enter many buys at once. Paste rows straight "
-                             + "into the box — one line per purchase, date first — or load a "
+                             + "into the box, one line per purchase, date first, or load a "
                              + "file exported from an exchange. No spreadsheet needed:\n\n"
                              + "2024-03-11, buy, BTC, 0.5, 62000\n"
                              + "2024-07-02, buy, BTC, 0.25, 57000")
@@ -30,8 +30,8 @@ struct HelpView: View {
 
                     section("Reading your portfolio") {
                         bullet("Net worth", "Your cash plus the live value of every coin you hold, minus what you owe on a loan.")
-                        bullet("Unrealized", "Paper gain or loss — what you'd make if you sold now.")
-                        bullet("Realized gains", "Locked-in profit from coins you've actually sold. "
+                        bullet("Unrealized", "Paper gain or loss. What you'd make if you sold now.")
+                        bullet("Profit and loss", "Locked-in profit from coins you've actually sold. "
                                + "Switch cost-basis method (FIFO/LIFO/HIFO) to see how it changes.")
                         bullet("Remove a holding", "Press and hold any coin, then tap Remove.")
                         bullet("Small balances", "From the filter on Holdings, or in Settings, hide coins worth less than $1, $10, $100, or an amount you set. Your net worth still includes them. Tap the line under the list to show them again.")

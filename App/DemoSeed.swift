@@ -9,9 +9,9 @@ import LedgerCore
 /// do not contain this code. It never reads a wallet and never writes the
 /// on-device ledger: `LedgerStore.save` and `SnapshotStore.save` refuse it.
 ///
-/// The amounts are round demo figures (0.50 BTC, 2 ETH, and three coins under
-/// $10). They are not a real address and not the sample portfolio that was
-/// removed for App Review.
+/// The amounts are round demo figures. They are not a real address and not
+/// the sample portfolio that was removed for App Review. Every screen uses
+/// a rising book so 24h and 7d gains stay positive.
 enum DemoSeed {
     static let launchArgument = "-ArgusDemoScreenshots"
     static let screenArgument = "-ArgusScreenshot"
@@ -20,7 +20,8 @@ enum DemoSeed {
         ProcessInfo.processInfo.arguments.contains(launchArgument)
     }
 
-    /// `portfolio`, `dust`, `shown`, `btc`, `cycle`, or `import`.
+    /// `portfolio`, `loan`, `whatif`, `staking`, `gains`, `privacy`, plus the
+    /// older `dust`, `shown`, `btc`, `cycle`, and `import` keys.
     static var screen: String {
         let args = ProcessInfo.processInfo.arguments
         guard let index = args.firstIndex(of: screenArgument), index + 1 < args.count else {
@@ -29,11 +30,13 @@ enum DemoSeed {
         return args[index + 1]
     }
 
-    /// Dark appearance and the small-balance cutoff, before any view reads them.
+    /// Dark appearance, privacy, and the small-balance cutoff, before any view reads them.
     static func prepareLaunchState() {
         guard isEnabled else { return }
         let defaults = UserDefaults.standard
         defaults.set("dark", forKey: "appearance")
+        defaults.set(screen == "privacy", forKey: PrivacyMode.hiddenKey)
+        defaults.set(false, forKey: PrivacyMode.shakeKey)
         switch screen {
         case "dust":
             defaults.set(SmallBalancePreset.ten.rawValue, forKey: SmallBalancePolicy.presetKey)
@@ -45,14 +48,21 @@ enum DemoSeed {
             defaults.set(SmallBalancePreset.off.rawValue, forKey: SmallBalancePolicy.presetKey)
             defaults.set(false, forKey: SmallBalancePolicy.showingAllKey)
         }
+        seedDelegates()
     }
 
-    /// Spot × quantity for the six demo rows. The chart's last point is the
+    /// Spot × quantity for the demo rows. The chart's last point is the
     /// engine's net worth, which should land on this number.
     static var illustrativeNetWorth: Double {
-        let rows = [("BTC", "0.5"), ("ETH", "2"), ("SOL", "8"), ("DOGE", "40"), ("ADA", "3"), ("DOT", "0.4")]
-        let total = rows.reduce(Decimal(0)) { sum, row in
-            sum + (spots[row.0] ?? 0) * dec(row.1)
+        var total = Decimal(0)
+        for entry in entries() {
+            let price = entry.assetID == "USD" ? 1 : (spots[entry.assetID] ?? entry.unitPriceUSD ?? 0)
+            if entry.kind == .liability {
+                let owed = entry.qtyDelta < 0 ? -entry.qtyDelta : entry.qtyDelta
+                total -= owed * price
+            } else {
+                total += entry.qtyDelta * price
+            }
         }
         return (total as NSDecimalNumber).doubleValue
     }
@@ -65,19 +75,67 @@ enum DemoSeed {
             "DOGE": dec("0.08"),
             "ADA": dec("0.35"),
             "DOT": dec("6"),
+            "LPT": dec("8.40"),
+            "GRT": dec("0.18"),
+            "USDC": dec("1"),
         ]
     }
 
-    /// Purchased below the spot above, so the BTC screen can show a cost and a gain.
+    /// Purchased below the spot above, so gains stay positive.
     static func entries() -> [LedgerEntry] {
         let when = monthsAgo(4)
+        var rows = [
+            holding("btc", "BTC", "0.5", "42000", when, account: "Manual"),
+            holding("eth", "ETH", "2", "1800", when, account: "Wallet 0xdemo…c0de"),
+            holding("sol", "SOL", "8", "90", when, account: "Manual"),
+            holding("doge", "DOGE", "40", "0.05", when, account: "Manual"),
+            holding("ada", "ADA", "3", "0.20", when, account: "Manual"),
+            holding("dot", "DOT", "0.4", "4", when, account: "Manual"),
+        ]
+        if showsLoan {
+            rows.append(holding("aave-eth", "ETH", "2", "2400", when, account: loanAccount))
+            rows.append(liability("aave-usdc", "USDC", "1800", "1", when, account: loanAccount, health: "2.93"))
+        }
+        if showsStaking {
+            rows.append(holding("stakewise", "ETH", "1.25", "2100", when, account: "StakeWise Genesis Vault"))
+            rows.append(holding("lpt", "LPT", "420", "5.10", when, account: lptAccount))
+            rows.append(holding("grt", "GRT", "18000", "0.11", when, account: grtAccount))
+        }
+        return rows
+    }
+
+    static var showsLoan: Bool {
+        ["portfolio", "loan", "whatif", "gains", "privacy"].contains(screen)
+    }
+
+    static var showsStaking: Bool {
+        ["portfolio", "staking", "gains", "privacy"].contains(screen)
+    }
+
+    static let loanAccount = "Aave Ethereum · 0xdemo…c0de"
+    static let lptAccount = "Livepeer Orchestrator 0xa0…b82f"
+    static let grtAccount = "The Graph Indexer 0x9f…21aa"
+
+    /// Healthy Aave V3 book for the loan and what-if screenshots.
+    static func loanReports() -> [LoanHealthReport] {
+        guard showsLoan else { return [] }
+        let collateral = [
+            HealthLeg(symbol: "ETH", amount: 2, priceUSD: spots["ETH"], liquidationThreshold: dec("0.825")),
+        ]
+        let debt = [
+            HealthLeg(symbol: "USDC", amount: 1800, priceUSD: 1),
+        ]
+        let reported = LoanMath.healthFactor(collateral: collateral, debt: debt) ?? dec("2.93")
         return [
-            holding("btc", "BTC", "0.5", "42000", when),
-            holding("eth", "ETH", "2", "1800", when),
-            holding("sol", "SOL", "8", "90", when),
-            holding("doge", "DOGE", "40", "0.05", when),
-            holding("ada", "ADA", "3", "0.20", when),
-            holding("dot", "DOT", "0.4", "4", when),
+            LoanHealthReport(
+                id: loanAccount,
+                name: "Aave Ethereum",
+                status: .read(reported: reported, collateral: collateral, debt: debt,
+                              legsComplete: true, fromAPI: false),
+                updatedAt: Date(),
+                protocolName: "Aave",
+                fullyRead: true
+            ),
         ]
     }
 
@@ -97,17 +155,43 @@ enum DemoSeed {
         }
     }
 
-    private static func holding(_ id: String, _ asset: String, _ qty: String, _ cost: String, _ date: Date) -> LedgerEntry {
+    private static func seedDelegates() {
+        StakedDelegates.record([
+            StakedDelegate(account: lptAccount, protocolName: "Livepeer", symbol: "LPT",
+                           kind: .livepeer, address: "0xa0b82f000000000000000000000000000000b82f",
+                           wallets: ["0xdemo"]),
+            StakedDelegate(account: grtAccount, protocolName: "The Graph", symbol: "GRT",
+                           kind: .graph, address: "0x9f21aa00000000000000000000000000000021aa",
+                           wallets: ["0xdemo"]),
+        ])
+    }
+
+    private static func holding(_ id: String, _ asset: String, _ qty: String, _ cost: String, _ date: Date, account: String) -> LedgerEntry {
         LedgerEntry(
             id: "demo-\(id)",
             sourceID: "demo",
             externalRef: "demo-\(id)",
             timestamp: date,
-            accountID: "Manual",
+            accountID: account,
             assetID: asset,
             qtyDelta: dec(qty),
             kind: .airdrop,
             unitPriceUSD: dec(cost)
+        )
+    }
+
+    private static func liability(_ id: String, _ asset: String, _ qty: String, _ cost: String, _ date: Date, account: String, health: String) -> LedgerEntry {
+        LedgerEntry(
+            id: "demo-\(id)",
+            sourceID: "demo",
+            externalRef: "demo-\(id)",
+            timestamp: date,
+            accountID: account,
+            assetID: asset,
+            qtyDelta: -dec(qty),
+            kind: .liability,
+            unitPriceUSD: dec(cost),
+            healthFactor: dec(health)
         )
     }
 

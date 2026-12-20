@@ -1,12 +1,14 @@
 import SwiftUI
 import WidgetKit
 
-// Lowest Aave or Spark health factor across the user's loans, from the
-// snapshot the app writes to the shared App Group after each refresh
-// (LoanHealthSnapshot in App/LoanHealth.swift, compiled into both targets).
+// Lowest Aave or Spark health factor across the user's loans, plus net worth
+// on the medium family. Both come from the snapshot the app writes after each
+// refresh (LoanHealthSnapshot in App/LoanHealth.swift, compiled into both
+// targets).
 //
 // The widget never reads the chain itself. When there is no snapshot, or
 // every loan's read failed, it says "unknown" rather than showing a number.
+// Privacy mode redacts dollar amounts.
 
 struct HealthEntry: TimelineEntry {
     let date: Date
@@ -17,7 +19,9 @@ struct HealthProvider: TimelineProvider {
     func placeholder(in context: Context) -> HealthEntry {
         HealthEntry(date: Date(), snapshot: LoanHealthSnapshot(
             loans: [.init(name: "Aave Ethereum", healthFactor: Decimal(string: "2.1"), known: true)],
-            updatedAt: Date()))
+            updatedAt: Date(),
+            netWorthUSD: 12400,
+            privacyHidden: false))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (HealthEntry) -> Void) {
@@ -48,16 +52,24 @@ private struct Summary {
     let band: HealthBand
     let caption: String
     let updated: String
+    let netWorth: String
+    let hidden: Bool
 
     init(_ snapshot: LoanHealthSnapshot?) {
+        hidden = snapshot?.privacyHidden == true
+        if hidden {
+            netWorth = PrivacyMode.redacted
+        } else if let worth = snapshot?.netWorthUSD {
+            netWorth = LoanHealthText.dollars(worth)
+        } else {
+            netWorth = "unknown"
+        }
         guard let snapshot else {
             number = "unknown"; band = .unknown
             caption = "Open Argus to load your loans"; updated = ""
             return
         }
         updated = "Updated " + snapshot.updatedAt.formatted(date: .omitted, time: .shortened)
-        // No loan with debt and nothing unknown: a plain statement, not a
-        // health number. Supply-only positions never reach `loans`.
         if snapshot.loans.isEmpty {
             number = "No debt"; band = .unknown
             caption = (snapshot.supplyOnly ?? 0) > 0 ? "Supply only, nothing borrowed" : "No loans tracked"
@@ -100,6 +112,28 @@ struct HealthWidgetView: View {
                 Text(s.number).font(.system(size: 20, weight: .bold)).monospacedDigit()
                 Text(s.updated.isEmpty ? s.caption : s.updated).font(.caption2)
             }
+        case .systemMedium:
+            HStack(alignment: .top, spacing: 16) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("NET WORTH").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(s.netWorth)
+                        .font(.system(size: 28, weight: .bold)).monospacedDigit()
+                        .minimumScaleFactor(0.5)
+                        .blur(radius: s.hidden ? 8 : 0)
+                    Text(s.hidden ? "Balances hidden" : s.updated)
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 8)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("HEALTH").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(s.number)
+                        .font(.system(size: 28, weight: .bold)).monospacedDigit()
+                        .foregroundStyle(s.band.widgetColor)
+                        .minimumScaleFactor(0.5)
+                    Text(s.caption).font(.caption).lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         default:
             VStack(alignment: .leading, spacing: 4) {
                 Text("LOAN HEALTH").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
@@ -123,8 +157,8 @@ struct ArgusHealthWidget: Widget {
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Loan health")
-        .description("The lowest health factor across your Aave and Spark loans.")
-        .supportedFamilies([.systemSmall, .accessoryRectangular, .accessoryCircular])
+        .description("Net worth and the lowest health factor across your Aave and Spark loans.")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular])
     }
 }
 

@@ -12,6 +12,7 @@ on:
   push:
     branches:
       - cursor/market-cycle-and-polish-8893
+      - cursor/argus-1.0.8-upgrade-61e2
 
 concurrency:
   group: app-store-screenshots-${{ github.ref }}

@@ -30,12 +30,12 @@ struct TransactionDraft {
 
         var subtitle: String {
             switch self {
-            case .balance: "Enter how much you already hold. Cost and date default to today — set both if you bought earlier."
+            case .balance: "Enter how much you already hold. Cost and date default to today. Set both if you bought earlier."
             case .buy: "Spend cash to acquire crypto"
             case .sell: "Dispose crypto for cash"
             case .receive: "Crypto arrived (airdrop, transfer, reward)"
             case .deposit: "Fund your account with USD"
-            case .liability: "A loan Argus can't read from your wallet — an exchange, a bank, a friend. It lowers your net worth."
+            case .liability: "A loan Argus can't read from your wallet, such as an exchange, a bank, or a friend. It lowers your net worth."
             }
         }
 

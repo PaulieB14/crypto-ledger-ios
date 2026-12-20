@@ -41,7 +41,7 @@ enum CoinGeckoError: LocalizedError, Sendable, Equatable {
     var bannerText: String {
         switch self {
         case .rateLimited:  "Live prices are rate-limited right now."
-        case .unreachable:  "No connection — showing the last prices Argus had."
+        case .unreachable:  "No connection. Showing the last prices Argus had."
         case .http, .malformed: "Live prices are unavailable right now."
         }
     }
@@ -448,7 +448,7 @@ struct CoinPickerView: View {
                         Label("Couldn't load prices", systemImage: "wifi.slash")
                     } description: {
                         Text(catalog.lastError?.errorDescription
-                             ?? "Check your connection and try again — you can still type a symbol by hand.")
+                             ?? "Check your connection and try again. You can still type a symbol by hand.")
                     } actions: {
                         Button("Try again") { Task { await catalog.retry() } }
                             .buttonStyle(.borderedProminent)

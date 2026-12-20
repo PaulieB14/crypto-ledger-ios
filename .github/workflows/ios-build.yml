@@ -53,6 +53,9 @@ jobs:
         # health card and widget. Same SwiftPM pattern as the tests above.
         run: cd Tests/LoanHealth && swift run
 
+      - name: Refresh, PnL, privacy, and loan what-if
+        run: cd Tests/Argus108 && swift run
+
       - name: LedgerCore tests
         run: cd LedgerCore && swift test
 

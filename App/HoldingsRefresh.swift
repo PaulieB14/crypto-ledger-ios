@@ -1,24 +1,24 @@
 import Foundation
 import LedgerCore
 
-/// Keeps imported positions current — staked and held alike.
+/// Keeps imported positions current. staked and held alike.
 ///
 /// THE PROBLEM THIS SOLVES
 /// A vault deposit imports as an ordinary balance entry, and ledger entries are
-/// immutable — so the number freezes at the moment you added it while the vault
+/// immutable. so the number freezes at the moment you added it while the vault
 /// keeps earning. A week later the app quietly understates the position, and
 /// re-importing to catch up does not fix it, it doubles it. That is the worst
 /// shape a bug can have: silent, growing, and made worse by the obvious remedy.
 ///
 /// WHAT IT DOES INSTEAD
 /// On launch, re-ask StakeWise for the addresses you imported from and rewrite
-/// each vault's entry to the current amount. Not append — rewrite, keyed on the
+/// each vault's entry to the current amount. Not append. rewrite, keyed on the
 /// account label the import wrote ("StakeWise Data Nexus"), which is the same
 /// key the portfolio uses to tell staked ETH from wallet ETH.
 ///
 /// Total cost basis is carried across unchanged, so growth arrives at zero cost
 /// (the conservative reading: rewards you did not pay for) and any basis you
-/// edited by hand survives the refresh. No sale is ever synthesised — a vault
+/// edited by hand survives the refresh. No sale is ever synthesised. a vault
 /// shrinking means you withdrew, and the ETH shows up in your wallet instead, so
 /// booking a disposal here would invent a taxable event that did not happen.
 ///
@@ -28,8 +28,9 @@ import LedgerCore
 enum HoldingsRefresh {
 
     /// A full token scan crosses twelve explorers, so it is throttled. Staking is
-    /// two GraphQL calls and runs every launch.
-    private static let walletScanInterval: TimeInterval = 3600
+    /// two GraphQL calls and runs every launch. Twelve minutes keeps a return
+    /// to the app honest without scanning on every glance.
+    static let walletScanInterval: TimeInterval = 12 * 60
     private static let lastScanKey = "argus.wallet.lastScan"
 
 
@@ -47,7 +48,7 @@ enum HoldingsRefresh {
         // A newly watched address has never been scanned, so clear the throttle
         // and let the next refresh run immediately. This also covers the upgrade
         // path: someone who imported before the watchlist existed has to import
-        // again to be registered, which double-counts their holdings — and the
+        // again to be registered, which double-counts their holdings. and the
         // refresh rewrites them to the on-chain balance, undoing it. Leaving the
         // throttle in place would leave them looking twice as rich for an hour.
         UserDefaults.standard.removeObject(forKey: lastScanKey)
@@ -74,7 +75,7 @@ enum HoldingsRefresh {
     /// amounts. Pure: hands back a new array and a description of what moved.
     ///
     /// Returns the input untouched when no address is watched, when StakeWise
-    /// cannot be reached, or when nothing has drifted — all three are "leave the
+    /// cannot be reached, or when nothing has drifted. all three are "leave the
     /// ledger alone", and none of them are errors worth interrupting a launch for.
     static func reconcile(entries: [LedgerEntry]) async -> Result {
         let addresses = watchedAddresses
@@ -145,7 +146,7 @@ extension HoldingsRefresh {
     /// stale exactly like a StakeWise deposit does. Ordinary ERC-20s drift too,
     /// just for the ordinary reason that you moved some.
     ///
-    /// Only entries the wallet import wrote are touched — matched on the
+    /// Only entries the wallet import wrote are touched. matched on the
     /// "Wallet 0x…" account label. Anything you typed yourself, or edited (which
     /// rewrites the account to "Manual"), is left exactly as you left it. As with
     /// staking, positions are never created: a token you removed stays removed.
@@ -174,7 +175,7 @@ extension HoldingsRefresh {
             reachedAny = true
 
             // Only count what the import would have counted. A scan returns every
-            // token ever airdropped at an address, including deliberate fakes —
+            // token ever airdropped at an address, including deliberate fakes. 
             // and summing raw symbols would let a worthless contract calling
             // itself "ETH" quietly inflate a real ETH balance. Having a
             // confident price is the same bar the import applies, and a
@@ -182,7 +183,7 @@ extension HoldingsRefresh {
             let priced = await LlamaPrices.prices(for: scan.holdings)
             for h in scan.holdings {
                 // Natives are the chain's own coin, not a contract, so nothing
-                // can impersonate them and they need no price to be trusted —
+                // can impersonate them and they need no price to be trusted. 
                 // which is just as well, since the explorer supplies no rate for
                 // them and DefiLlama is only asked about contracts.
                 guard h.contract == "native" || priced[h.id] != nil || h.priceUSD != nil
@@ -217,7 +218,7 @@ extension HoldingsRefresh {
             guard parts.count == 2 else { continue }
             let (account, asset) = (parts[0], parts[1])
             // A symbol absent from a scan that DID reach its chains is a genuine
-            // zero — the tokens are gone. Rewriting to zero would drop the row,
+            // zero. the tokens are gone. Rewriting to zero would drop the row,
             // which is right, but it is also what a partial scan looks like, so
             // the safer read is to leave it and let the user remove it.
             guard let fresh = live[account]?[asset] else { continue }
@@ -262,8 +263,8 @@ extension HoldingsRefresh {
     ///
     /// Lowercased deliberately. The import sees the address as the user typed it
     /// and the refresh sees it as stored, so any case-sensitive derivation would
-    /// produce two different labels for one wallet — "Wallet 0xAbCd…" on import,
-    /// "Wallet 0xabcd…" on refresh — and the reconcile would silently match
+    /// produce two different labels for one wallet. "Wallet 0xAbCd…" on import,
+    /// "Wallet 0xabcd…" on refresh. and the reconcile would silently match
     /// nothing at all. Checksummed addresses are the normal case, so this would
     /// be the normal outcome.
     static func walletAccount(for address: String) -> String {
@@ -278,7 +279,7 @@ extension HoldingsRefresh {
     /// Rewrite loan entries to the protocol's current collateral and debt.
     ///
     /// Debt is not a vault. StakeWise growth keeps total basis constant so the
-    /// new units arrive at zero cost — that would turn interest you owe into a
+    /// new units arrive at zero cost. that would turn interest you owe into a
     /// gain. A liability keeps its unit price (whatever you edited it to) and
     /// only the quantity changes, so owing more reduces net worth and opens no lot.
     ///

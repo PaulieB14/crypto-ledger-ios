@@ -94,7 +94,7 @@ struct WalletImportView: View {
                 if !address.isEmpty && !isValidEVMAddress(address) {
                     Text("That doesn't look like a 0x… address.").foregroundStyle(.orange)
                 } else {
-                    Text("Read-only. Argus never asks for a seed phrase or private key — only your public address.")
+                    Text("Read-only. Argus never asks for a seed phrase or private key. Only your public address.")
                 }
             }
 
@@ -152,7 +152,7 @@ struct WalletImportView: View {
                         // earlier and it has been earning since. The import has no
                         // way to know your real basis, so it uses spot and starts
                         // your gains from zero. Editable afterwards.
-                        Text("Added at today's price, so gains start from now — tap the holding afterwards to set what you actually paid.")
+                        Text("Added at today's price, so gains start from now. Tap the holding afterwards to set what you actually paid.")
                         if staking.contains(where: { $0.mintedOsToken > 0 }) {
                             Text("You also have osETH minted against a position. That osETH is listed below as a token, so adding both would count the same value twice.")
                                 .foregroundStyle(.orange)
@@ -166,7 +166,7 @@ struct WalletImportView: View {
                 } header: {
                     Text("Loans")
                 } footer: {
-                    Text("Collateral minus what you owe, from Aave, Spark, Compound, Fluid and Morpho. Receipt tokens (aTokens, cTokens, debt tokens) are left out of the list below so they are not counted twice. Added at the protocol's current price — tap the holding afterwards to set what you actually paid.")
+                    Text("Collateral minus what you owe, from Aave, Spark, Compound, Fluid and Morpho. Receipt tokens (aTokens, cTokens, debt tokens) are left out of the list below so they are not counted twice. Added at the protocol's current price. Tap the holding afterwards to set what you actually paid.")
                 }
             }
             Section {
@@ -329,7 +329,7 @@ struct WalletImportView: View {
                     ? "wifi.slash" : "questionmark.folder")
         } description: {
             if !reachedAnyChain {
-                Text("Argus couldn't reach any of the selected block explorers, so it can't read this wallet yet. Your address is probably fine — check your connection and try again.")
+                Text("Argus couldn't reach any of the selected block explorers, so it can't read this wallet yet. Your address is probably fine. Check your connection and try again.")
             } else if catalog.coins.isEmpty {
                 Text(catalog.lastError?.errorDescription
                      ?? "Argus couldn't reach the price service, so it can't value this wallet yet.")
