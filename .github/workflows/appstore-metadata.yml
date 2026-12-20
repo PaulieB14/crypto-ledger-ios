@@ -1,0 +1,64 @@
+name: App Store metadata
+
+# Pushes en-US listing copy and optional 6.9-inch screenshots through the
+# App Store Connect API, using the same repo secrets as the TestFlight workflow.
+# Manual only. Touches version, localization, screenshot, and reviewSubmission
+# records. Never touches availability, pricing, tax, banking or agreements.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "App Store version, for example 1.0.8"
+        required: true
+      screenshots_run_id:
+        description: "Optional workflow run id that produced artifact app-store-screenshots, for example 50562619949"
+        required: false
+        default: ""
+      cancel_if_in_review:
+        description: "Cancel an active WAITING_FOR_REVIEW or IN_REVIEW submission before updating metadata"
+        type: boolean
+        default: false
+      resubmit:
+        description: "Submit the version for review after metadata and screenshots are updated"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: appstore-submit
+  cancel-in-progress: false
+
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install "pyjwt[crypto]"
+      - name: Validate metadata
+        env:
+          VALIDATE_ONLY: "true"
+          METADATA_PATH: docs/app-store-metadata.json
+        run: python3 scripts/asc_metadata.py
+      - name: Download screenshots
+        if: ${{ inputs.screenshots_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "${{ inputs.screenshots_run_id }}" --repo "${{ github.repository }}" -n app-store-screenshots -D screenshots
+          test -d screenshots/frames
+          ls -la screenshots/frames
+      - name: Upload metadata
+        env:
+          APPSTORE_KEY_ID: ${{ secrets.APPSTORE_KEY_ID }}
+          APPSTORE_ISSUER_ID: ${{ secrets.APPSTORE_ISSUER_ID }}
+          APPSTORE_PRIVATE_KEY: ${{ secrets.APPSTORE_PRIVATE_KEY }}
+          VERSION: ${{ inputs.version }}
+          METADATA_PATH: docs/app-store-metadata.json
+          SCREENSHOTS_DIR: ${{ inputs.screenshots_run_id != '' && 'screenshots/frames' || '' }}
+          CANCEL_IF_IN_REVIEW: ${{ inputs.cancel_if_in_review }}
+          RESUBMIT: ${{ inputs.resubmit }}
+        run: python3 scripts/asc_metadata.py
