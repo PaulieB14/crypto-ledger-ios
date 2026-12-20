@@ -203,13 +203,14 @@ enum LoanAlertChecker {
         let entries = LedgerStore.load()
         guard !entries.isEmpty else { return 0 }
         let read = await HoldingsRefresh.readLoanHealth(entries: entries)
+        let worth: Decimal?
         if read.asked {
-            WidgetSnapshotRefresh.publish(reports: read.reports, entries: entries)
+            worth = WidgetSnapshotRefresh.publish(reports: read.reports, entries: entries)
         } else {
-            WidgetSnapshotRefresh.publishKeepingLoans(entries: entries)
+            worth = WidgetSnapshotRefresh.publishKeepingLoans(entries: entries)
         }
         DailySummary.consider(
-            netWorth: WidgetSnapshotRefresh.lastNetWorth,
+            netWorth: worth,
             lowestHealth: read.reports.compactMap(\.healthFactor).min(),
             privacyHidden: PrivacyMode.isHidden
         )
@@ -240,9 +241,8 @@ extension DailySummary {
 
 /// Read-only widget update from a background check. Does not rewrite the ledger.
 enum WidgetSnapshotRefresh {
-    static var lastNetWorth: Decimal?
-
-    static func publish(reports: [LoanHealthReport], entries: [LedgerEntry] = []) {
+    @discardableResult
+    static func publish(reports: [LoanHealthReport], entries: [LedgerEntry] = []) -> Decimal? {
         let previous = LoanHealthSnapshot.load()
         var worth = previous?.netWorthUSD
         if !entries.isEmpty, let cached = CoinCache.load() {
@@ -250,7 +250,6 @@ enum WidgetSnapshotRefresh {
             for coin in cached.coins where spot[coin.symbol] == nil { spot[coin.symbol] = coin.priceUSD }
             worth = PortfolioEngine().snapshot(entries: entries, spot: spot).netWorthUSD
         }
-        lastNetWorth = worth
         LoanHealthSnapshot(
             loans: reports.compactMap(\.snapshotLoan),
             updatedAt: Date(),
@@ -259,9 +258,11 @@ enum WidgetSnapshotRefresh {
             privacyHidden: PrivacyMode.isHidden
         ).save()
         reloadTimelines()
+        return worth
     }
 
-    static func publishKeepingLoans(entries: [LedgerEntry]) {
+    @discardableResult
+    static func publishKeepingLoans(entries: [LedgerEntry]) -> Decimal? {
         let previous = LoanHealthSnapshot.load()
         var worth = previous?.netWorthUSD
         if !entries.isEmpty, let cached = CoinCache.load() {
@@ -269,7 +270,6 @@ enum WidgetSnapshotRefresh {
             for coin in cached.coins where spot[coin.symbol] == nil { spot[coin.symbol] = coin.priceUSD }
             worth = PortfolioEngine().snapshot(entries: entries, spot: spot).netWorthUSD
         }
-        lastNetWorth = worth
         LoanHealthSnapshot(
             loans: previous?.loans ?? [],
             updatedAt: Date(),
@@ -278,6 +278,7 @@ enum WidgetSnapshotRefresh {
             privacyHidden: PrivacyMode.isHidden
         ).save()
         reloadTimelines()
+        return worth
     }
 
     static func reloadTimelines() {
