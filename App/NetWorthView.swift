@@ -60,6 +60,8 @@ struct NetWorthView: View {
             .navigationTitle("Portfolio")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Theme.paper, for: .navigationBar)
+            .toolbarBackground(demoOpaqueHeader ? .visible : .automatic, for: .navigationBar)
             #endif
             #if DEBUG
             .navigationDestination(item: $demoPosition) { position in
@@ -218,6 +220,30 @@ struct NetWorthView: View {
 
     /// Loan and what-if frames show the full card. The portfolio frame uses
     /// the compact summary row.
+    private var demoOpaqueHeader: Bool {
+        #if DEBUG
+        DemoSeed.isEnabled
+        #else
+        false
+        #endif
+    }
+
+    private var demoLoanFocus: Bool {
+        #if DEBUG
+        DemoSeed.isEnabled && (DemoSeed.screen == "loan" || DemoSeed.screen == "whatif")
+        #else
+        false
+        #endif
+    }
+
+    private var demoStakingFocus: Bool {
+        #if DEBUG
+        DemoSeed.isEnabled && DemoSeed.screen == "staking"
+        #else
+        false
+        #endif
+    }
+
     private var demoFullLoanCard: Bool {
         #if DEBUG
         DemoSeed.isEnabled && (DemoSeed.screen == "loan" || DemoSeed.screen == "whatif")
@@ -322,35 +348,40 @@ struct NetWorthView: View {
                     }
                 }
 
-                HeroCard(snapshot: s, points: store.historyPoints,
-                         isRefreshing: refresher.isRefreshing,
-                         lastUpdatedAt: store.lastUpdatedAt ?? catalog.lastUpdated,
-                         usingCachedPrices: catalog.source == .cache,
-                         todayPnL: store.todayPnL,
-                         weekPnL: store.weekPnL,
-                         privacyHidden: privacyHidden)
+                if !demoLoanFocus && !demoStakingFocus {
+                    HeroCard(snapshot: s, points: store.historyPoints,
+                             isRefreshing: refresher.isRefreshing,
+                             lastUpdatedAt: store.lastUpdatedAt ?? catalog.lastUpdated,
+                             usingCachedPrices: catalog.source == .cache,
+                             todayPnL: store.todayPnL,
+                             weekPnL: store.weekPnL,
+                             privacyHidden: privacyHidden)
+                }
 
                 // Gains screenshots keep Today/7d and Profit and loss in one
                 // viewport. Other screens keep the usual cards under the hero.
                 if !demoGainsFocus {
                     // Under the total, not inside it. A reference the person opens
                     // on purpose. It does not read the portfolio.
-                    if !demoPrivacyFocus {
+                    if !demoPrivacyFocus && !demoLoanFocus && !demoStakingFocus {
                         MarketCycleCard()
                     }
 
-                    ForEach(store.loanHealth) { report in
-                        if demoFullLoanCard {
-                            LoanStateView(report: report, privacyHidden: privacyHidden,
-                                          initialDrop: demoWhatIfDrop,
-                                          wstethRewards: store.wstethReward(for: report))
-                                .id(report.id == store.loanHealth.first?.id ? "loan" : report.id)
-                        } else if report.state == .hasDebt || report.unknownReason != nil {
-                            LoanSummaryRow(report: report, privacyHidden: privacyHidden,
-                                           wstethRewards: store.wstethReward(for: report))
-                        } else {
-                            LoanStateView(report: report, privacyHidden: privacyHidden,
-                                          wstethRewards: store.wstethReward(for: report))
+                    if !demoStakingFocus {
+                        ForEach(store.loanHealth) { report in
+                            if demoFullLoanCard {
+                                LoanStateView(report: report, privacyHidden: privacyHidden,
+                                              initialDrop: demoWhatIfDrop,
+                                              wstethRewards: store.wstethReward(for: report),
+                                              screenshotCompact: demoWhatIfDrop > 0)
+                                    .id(report.id == store.loanHealth.first?.id ? "loan" : report.id)
+                            } else if report.state == .hasDebt || report.unknownReason != nil {
+                                LoanSummaryRow(report: report, privacyHidden: privacyHidden,
+                                               wstethRewards: store.wstethReward(for: report))
+                            } else {
+                                LoanStateView(report: report, privacyHidden: privacyHidden,
+                                              wstethRewards: store.wstethReward(for: report))
+                            }
                         }
                     }
 
@@ -359,19 +390,23 @@ struct NetWorthView: View {
                             .id("rewards")
                     }
 
-                    if !store.newLoans.isEmpty {
+                    if !store.newLoans.isEmpty && !demoLoanFocus && !demoStakingFocus {
                         newLoansCard
                     }
 
-                    if s.hasOpenQuestions {
+                    if s.hasOpenQuestions && !demoLoanFocus && !demoStakingFocus {
                         reviewCard(s)
                     }
 
-                    holdingsCard(s)
-                        .id("holdings")
+                    if !demoLoanFocus {
+                        holdingsCard(s)
+                            .id("holdings")
+                    }
                 }
-                realizedCard(s)
-                    .id("gains")
+                if !demoLoanFocus && !demoStakingFocus {
+                    realizedCard(s)
+                        .id("gains")
+                }
             }
             .padding(16)
             .frame(maxWidth: 620)
@@ -396,9 +431,8 @@ struct NetWorthView: View {
         let target: (String, UnitPoint)? = switch DemoSeed.screen {
         case "dust": ("holdings", .top)
         case "shown": ("holdings-note", .bottom)
-        case "staking": ("rewards", .center)
-        case "loan": ("loan", .top)
-        case "whatif": ("whatif", .center)
+        case "staking": ("rewards", .top)
+        case "loan", "whatif": ("loan", .top)
         default: nil
         }
         guard let target else { return }
@@ -420,9 +454,11 @@ struct NetWorthView: View {
                         .font(.headline.monospacedDigit())
                         .foregroundStyle(Theme.gain)
                 }
-                Text(rewards.line(privacyHidden: privacyHidden))
-                    .font(.subheadline)
-                    .foregroundStyle(Theme.inkSecondary)
+                if let apr = rewards.aprPercent {
+                    Text("\(apr.formatted(.number.precision(.fractionLength(1)).locale(Locale(identifier: "en_US_POSIX"))))% APR")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.inkSecondary)
+                }
             }
         }
     }
@@ -693,8 +729,8 @@ struct NetWorthView: View {
         HStack {
             Text(label).foregroundStyle(.secondary)
             Spacer()
-            PrivateFigure(text: value.formatted(.currency(code: "USD")), hidden: privacyHidden,
-                          color: value >= 0 ? Theme.ink : Theme.loss)
+            PrivateFigure(text: HoldingRow.signedCurrency(value), hidden: privacyHidden,
+                          color: value > 0 ? Theme.gain : value < 0 ? Theme.loss : Theme.ink)
         }
         .padding(.vertical, 4)
     }
@@ -952,7 +988,8 @@ private struct HeroCard: View {
     private func pnlColumn(_ title: String, _ pnl: MarketPnL) -> some View {
         let up = pnl.amountUSD >= 0
         let pct = pnl.fraction.map { abs(($0 as NSDecimalNumber).doubleValue) * 100 }
-        let amount = privacyHidden ? PrivacyMode.redacted : USDFormat.display(abs(pnl.amountUSD), compactAbove: 1_000)
+        let shown = USDFormat.display(abs(pnl.amountUSD), compactAbove: 1_000)
+        let amount = privacyHidden ? PrivacyMode.redacted : ((up ? "+" : "-") + shown)
         return VStack(alignment: .leading, spacing: 4) {
             Text(title.uppercased())
                 .font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
@@ -1144,7 +1181,20 @@ private struct HoldingRow: View {
 
     static func readableAccount(_ account: String) -> String {
         if account.hasPrefix("Wallet ") { return String(account.dropFirst(7)) }
+        if let parsed = LendingAccountKey.parse(account) {
+            if parsed.protocolName == "Aave V4" {
+                let parts = parsed.chainLabel.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+                if parts.count >= 2 { return "Aave V4, \(parts[1])" }
+            }
+            return "\(parsed.protocolName) \(LendingAccountKey.chainName(fromChainLabel: parsed.chainLabel))"
+        }
         return account
+    }
+
+    static func signedCurrency(_ value: Decimal) -> String {
+        let body = value.formatted(.currency(code: "USD"))
+        if value > 0 { return "+" + body }
+        return body
     }
 }
 

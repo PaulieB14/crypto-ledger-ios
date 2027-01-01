@@ -399,9 +399,21 @@ enum LoanHealthText {
 
     static func bufferBadge(_ fraction: Decimal?, beforeDrop: Bool = false) -> String {
         guard let fraction else { return "Buffer unknown" }
-        if fraction <= 0 { return beforeDrop ? "At liquidation before the drop" : "At liquidation" }
+        if fraction <= 0 { return beforeDrop ? "At liquidation after the drop" : "At liquidation" }
         let base = "\(percent(fraction)) buffer"
-        return beforeDrop ? "\(base) before the drop" : base
+        return beforeDrop ? "\(base) after the drop" : base
+    }
+
+    /// Buffer left after a uniform price drop. The stored buffer is the drop
+    /// from today's prices that reaches liquidation, so a drop already taken
+    /// leaves `(buffer - drop) / (1 - drop)` of the new prices.
+    static func bufferAfterDrop(_ buffer: Decimal?, drop: Decimal) -> Decimal? {
+        guard let buffer else { return nil }
+        guard drop > 0 else { return buffer }
+        if drop >= buffer { return 0 }
+        let remain = 1 - drop
+        guard remain > 0 else { return 0 }
+        return (buffer - drop) / remain
     }
 
     /// One line when both repay and add-collateral are already satisfied.
@@ -409,6 +421,23 @@ enum LoanHealthText {
         guard let repay, let add, repay <= 0, add <= 0 else { return nil }
         let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
         return "Health is already at \(t) or higher"
+    }
+
+    /// One line for the target section when health is already at the target.
+    /// Withdraw stays on that same line so the card does not stack two notes.
+    static func targetSectionLine(
+        repay: Decimal?,
+        add: Decimal?,
+        withdraw: Decimal?,
+        target: Decimal,
+        locale: Locale = .current,
+        privacyHidden: Bool = false
+    ) -> String? {
+        guard let met = targetAlreadyMet(repay: repay, add: add, target: target) else { return nil }
+        guard let withdraw, withdraw > 0 else { return met }
+        let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
+        let amount = dollars(withdraw, locale: locale, privacyHidden: privacyHidden)
+        return "Already at \(t). Withdraw up to \(amount)."
     }
 
     /// "4.26%" from a fraction. Rates stay visible in Privacy Mode.

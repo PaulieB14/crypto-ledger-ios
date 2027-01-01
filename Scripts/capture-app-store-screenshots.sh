@@ -132,10 +132,21 @@ shots=(
 for spec in "${shots[@]}"; do
   IFS='|' read -r screen wait stem headline <<<"$spec"
   echo "Capturing $stem ($screen)"
-  xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
-  xcrun simctl launch "$UDID" "$BUNDLE" -ArgusDemoScreenshots -ArgusScreenshot "$screen"
-  sleep "$wait"
-  xcrun simctl io "$UDID" screenshot "$RAW/$stem.png"
+  capture_screen() {
+    xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+    xcrun simctl launch "$UDID" "$BUNDLE" -ArgusDemoScreenshots -ArgusScreenshot "$screen"
+    sleep "$1"
+    xcrun simctl io "$UDID" screenshot "$RAW/$stem.png"
+  }
+  capture_screen "$wait"
+  if swift Scripts/screenshot-is-blank.swift "$RAW/$stem.png"; then
+    echo "Blank frame for $stem, capturing again"
+    capture_screen 8
+  fi
+  if swift Scripts/screenshot-is-blank.swift "$RAW/$stem.png"; then
+    echo "Screenshot $stem is still blank" >&2
+    exit 1
+  fi
   swift Scripts/compose-app-store-frame.swift "$RAW/$stem.png" "$headline" "$FRAMES/$stem.png"
 done
 
