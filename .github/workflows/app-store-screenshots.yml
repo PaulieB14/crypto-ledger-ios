@@ -15,7 +15,6 @@ on:
       - cursor/market-cycle-and-polish-8893
       - cursor/argus-1.0.8-upgrade-61e2
       - cursor/privacy-pnl-screenshot-polish-0574
-      - cursor/aave-v4-positions-4e4d
 
 concurrency:
   group: app-store-screenshots-${{ github.ref }}

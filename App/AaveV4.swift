@@ -82,7 +82,10 @@ enum AaveV4 {
         let debtRay = Lending.uint(account[4])
         let collateralUSD = collateralValue / Lending.pow10(collateralValueScale)
         let debtUSD = debtRay / Lending.pow10(debtValueRayScale)
-        guard collateralValue > 0 || debtRay > 0 else { return (true, nil) }
+        // Account totals leave out supplies whose collateral flag is off, so a
+        // supply-only spoke can read as all zeros. Always walk the reserves.
+        // Treating a zero total as empty would miss that supply on import and
+        // let a later refresh clear a stored V4 loan as repaid.
 
         let health: Decimal? = debtRay > 0 && healthWad > 0 && !account[2].allSatisfy({ $0 == "f" })
             ? healthWad / Lending.pow10(18) : nil

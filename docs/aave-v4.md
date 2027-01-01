@@ -18,6 +18,10 @@ reserve's latest key.
 `getUserSuppliedAssets` is the user's balance (principal plus accrued
 interest). Withdrawable is a different figure and is not used for net worth.
 
+`getUserAccountData` totals can be zero when the user still has a supply
+whose collateral flag is off. Argus always walks the spoke reserves, the
+same way a V3 refresh does when account totals are zero.
+
 ## Test wallet
 
 Wallet `0xa6f8509c623e23019f52f8e5d7776ca05641c359` (ethmeupscotty.eth) on
