@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 #endif
 
-/// Dollar or token text that blurs and redacts when privacy mode is on.
+/// Dollar or token text that redacts to dots when privacy mode is on.
 struct PrivateFigure: View {
     let text: String
     var hidden: Bool
@@ -15,7 +15,6 @@ struct PrivateFigure: View {
             .font(font)
             .monospacedDigit()
             .foregroundStyle(color)
-            .blur(radius: hidden ? 7 : 0)
             .accessibilityLabel(PrivacyMode.accessibilityMoney(text, hidden: hidden))
     }
 }

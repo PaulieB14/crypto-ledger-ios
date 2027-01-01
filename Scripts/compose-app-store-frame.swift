@@ -73,8 +73,8 @@ let textRect = NSRect(
 
 let shotSize = shot.size
 let aspect = shotSize.width / max(shotSize.height, 1)
-let maxScreenH: CGFloat = 1960
-let maxScreenW: CGFloat = 980
+let maxScreenH: CGFloat = 2280
+let maxScreenW: CGFloat = 1080
 var screenH = maxScreenH
 var screenW = screenH * aspect
 if screenW > maxScreenW {
@@ -85,8 +85,8 @@ let bezelPad: CGFloat = 28
 let deviceW = screenW + bezelPad * 2
 let deviceH = screenH + bezelPad * 2
 let deviceX = (canvasW - deviceW) / 2
-let deviceTop: CGFloat = 300 + textSize.height
-let deviceY = canvasH - deviceTop - deviceH
+let deviceTop: CGFloat = 280 + textSize.height
+let deviceY = max(72, canvasH - deviceTop - deviceH)
 
 let deviceRect = NSRect(x: deviceX, y: deviceY, width: deviceW, height: deviceH)
 let devicePath = NSBezierPath(roundedRect: deviceRect, xRadius: 78, yRadius: 78)

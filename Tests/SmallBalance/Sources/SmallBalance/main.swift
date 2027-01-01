@@ -104,6 +104,15 @@ check(loss.contains("-") || loss.contains("("), "a loss keeps a sign: \(loss)")
 let wholeLegend = USDFormat.display(Decimal(800), fractionDigits: 0...0, locale: en)
 check(wholeLegend == "$800", "legend dollars stay whole: \(wholeLegend)")
 
+check(USDFormat.holding(Decimal(string: "0.42")!, locale: en) == "$0.42", "under a dollar keeps cents")
+check(USDFormat.signedHolding(Decimal(string: "0.07")!, locale: en) == "+$0.07", "a small gain keeps cents and a plus")
+check(USDFormat.holding(Decimal(string: "0.004")!, locale: en) == "<$0.01", "below a cent is not shown as zero")
+check(USDFormat.holding(Decimal(string: "-0.004")!, locale: en) == "-<$0.01", "a tiny debt is not shown as zero")
+check(USDFormat.holding(0, locale: en) == "$0", "a true zero stays zero")
+check(USDFormat.holding(32000, locale: en) == "$32,000", "large holdings stay whole dollars")
+check(USDFormat.holding(Decimal(string: "3528.40")!, locale: en) == "$3,528", "dollar amounts stay whole")
+check(USDFormat.holding(Decimal(string: "0.50")!, locale: en) != "$0", "fifty cents is not rounded to zero")
+
 if failures > 0 {
     FileHandle.standardError.write("\(failures) failed\n".data(using: .utf8)!)
     exit(1)

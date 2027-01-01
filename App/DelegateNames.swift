@@ -182,7 +182,14 @@ enum StakedDelegates {
     /// detail screen. Pure, so it is unit-tested.
     static func summary(_ list: [(kind: DelegateNames.Kind, name: String)]) -> String? {
         guard !list.isEmpty else { return nil }
-        if list.count == 1 { return "Staked with " + list[0].name }
+        if list.count == 1 {
+            let name = list[0].name
+            if name.hasPrefix("0x") {
+                let role = list[0].kind == .livepeer ? "orchestrator" : list[0].kind == .graph ? "indexer" : "delegate"
+                return "Staked with \(role) \(name)"
+            }
+            return "Staked with " + name
+        }
         let kinds = Set(list.map(\.kind))
         let noun: String
         if kinds == [.graph] { noun = "indexers" }

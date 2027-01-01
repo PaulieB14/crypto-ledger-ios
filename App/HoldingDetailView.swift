@@ -130,19 +130,16 @@ struct HoldingDetailView: View {
                         .font(.figure(28, .medium))
                         .monospacedDigit()
                         .foregroundStyle(Theme.ink)
-                        .blur(radius: privacyHidden ? 6 : 0)
                     Spacer()
                     if let usd = rewards.earnedUSD {
                         Text(LoanHealthText.dollars(usd, privacyHidden: privacyHidden))
                             .font(.headline.monospacedDigit())
                             .foregroundStyle(Theme.gain)
-                            .blur(radius: privacyHidden ? 6 : 0)
                     }
                 }
                 Text(rewards.line(privacyHidden: privacyHidden))
                     .font(.subheadline)
                     .foregroundStyle(Theme.inkSecondary)
-                    .blur(radius: privacyHidden ? 6 : 0)
                 Text("wstETH earns by becoming worth more ETH. The rate is stETH per wstETH.")
                     .font(.caption)
                     .foregroundStyle(Theme.inkSecondary)

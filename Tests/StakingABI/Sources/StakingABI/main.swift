@@ -69,6 +69,7 @@ check("merge wallets", merged.first { $0.address == "0xaaaa0001" }?.wallets.join
 
 // Front-row summary: one delegate -> name, several -> count.
 check("summary one", StakedDelegates.summary([(kind: .livepeer, name: "embody-net.eth")]) ?? "nil", "Staked with embody-net.eth")
+check("summary address", StakedDelegates.summary([(kind: .graph, name: "0x9f21…21aa")]) ?? "nil", "Staked with indexer 0x9f21…21aa")
 check("summary graph", StakedDelegates.summary([(kind: .graph, name: "a"), (kind: .graph, name: "b")]) ?? "nil", "Staked with 2 indexers")
 check("summary mixed", StakedDelegates.summary([(kind: .graph, name: "a"), (kind: .livepeer, name: "b")]) ?? "nil", "Staked with 2 delegates")
 check("summary none", StakedDelegates.summary([]) ?? "nil", "nil")

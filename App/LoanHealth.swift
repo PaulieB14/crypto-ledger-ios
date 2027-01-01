@@ -76,6 +76,25 @@ enum HealthBand: String, Codable, Sendable {
     }
 }
 
+/// Gauge scale. Health 1.0 is the empty end of the arc and 5.0 is full.
+/// Values above 5 stay full, with a cap mark, so 3.31 and 4.41 no longer
+/// draw the same arc. Ticks sit at the band thresholds 1.5 and 2.0.
+enum HealthGaugeScale {
+    static let floor = Decimal(1)
+    static let cap = Decimal(5)
+
+    static func progress(_ healthFactor: Decimal?) -> Double {
+        guard let healthFactor, healthFactor > 0 else { return 0 }
+        let clamped = min(max(healthFactor, floor), cap)
+        let span = cap - floor
+        return NSDecimalNumber(decimal: (clamped - floor) / span).doubleValue
+    }
+
+    static func tickProgress(_ healthFactor: Decimal) -> Double {
+        progress(healthFactor)
+    }
+}
+
 /// Where a collateral asset's price would trigger liquidation.
 enum LiquidationPrice: Equatable, Sendable {
     /// Liquidates when the price reaches `price`, a fall of `dropFraction`
@@ -378,10 +397,18 @@ enum LoanHealthText {
         return "Withdraw up to \(dollars(amount, locale: locale, privacyHidden: privacyHidden)) and stay at \(t)"
     }
 
-    static func bufferBadge(_ fraction: Decimal?) -> String {
+    static func bufferBadge(_ fraction: Decimal?, beforeDrop: Bool = false) -> String {
         guard let fraction else { return "Buffer unknown" }
-        if fraction <= 0 { return "At liquidation" }
-        return "\(percent(fraction)) buffer"
+        if fraction <= 0 { return beforeDrop ? "At liquidation before the drop" : "At liquidation" }
+        let base = "\(percent(fraction)) buffer"
+        return beforeDrop ? "\(base) before the drop" : base
+    }
+
+    /// One line when both repay and add-collateral are already satisfied.
+    static func targetAlreadyMet(repay: Decimal?, add: Decimal?, target: Decimal) -> String? {
+        guard let repay, let add, repay <= 0, add <= 0 else { return nil }
+        let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
+        return "Health is already at \(t) or higher"
     }
 
     /// "4.26%" from a fraction. Rates stay visible in Privacy Mode.

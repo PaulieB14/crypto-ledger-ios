@@ -118,6 +118,29 @@ enum USDFormat {
         value.formatted(.currency(code: "USD").precision(.fractionLength(fractionDigits)).locale(locale))
     }
 
+    /// Holdings rows. Whole dollars from $1 up, so $32,000 and $3,528 match.
+    /// Under $1, keep cents. A nonzero amount below one cent is "<$0.01",
+    /// never "$0".
+    static func holding(_ value: Decimal, locale: Locale = Locale(identifier: "en_US")) -> String {
+        let magnitude = abs(value)
+        if magnitude == 0 {
+            return exact(0, fractionDigits: 0...0, locale: locale)
+        }
+        if magnitude < Decimal(string: "0.01")! {
+            return (value < 0 ? "-" : "") + "<$0.01"
+        }
+        if magnitude < 1 {
+            return exact(value, fractionDigits: 2...2, locale: locale)
+        }
+        return exact(value, fractionDigits: 0...0, locale: locale)
+    }
+
+    static func signedHolding(_ value: Decimal, locale: Locale = Locale(identifier: "en_US")) -> String {
+        let body = holding(value, locale: locale)
+        if value > 0 { return "+" + body }
+        return body
+    }
+
     static func display(
         _ value: Decimal,
         compactAbove cutoff: Decimal = 10_000,

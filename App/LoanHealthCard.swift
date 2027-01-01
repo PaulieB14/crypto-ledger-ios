@@ -70,13 +70,15 @@ struct LoanHealthCard: View {
                 .font(.headline)
                 .foregroundStyle(Theme.ink)
             Spacer(minLength: 8)
-            Text(protocolBadge)
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Theme.amber.opacity(0.16), in: Capsule())
-                .foregroundStyle(Theme.amber)
-                .accessibilityLabel(protocolBadge)
+            if protocolBadge != report.name {
+                Text(protocolBadge)
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Theme.amber.opacity(0.16), in: Capsule())
+                    .foregroundStyle(Theme.amber)
+                    .accessibilityLabel(protocolBadge)
+            }
         }
     }
 
@@ -106,7 +108,7 @@ struct LoanHealthCard: View {
                     .tracking(0.6)
                     .foregroundStyle(Theme.inkSecondary)
                 Text(LoanHealthText.healthNumber(health))
-                    .font(.figure(40, .medium))
+                    .font(.system(size: 40, weight: .medium, design: .rounded))
                     .monospacedDigit()
                     .foregroundStyle(band.color)
                     .minimumScaleFactor(0.6)
@@ -115,7 +117,7 @@ struct LoanHealthCard: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(band.color)
                 if report.state == .hasDebt {
-                    Text(LoanHealthText.bufferBadge(report.liquidationBuffer()))
+                    Text(LoanHealthText.bufferBadge(report.liquidationBuffer(), beforeDrop: drop > 0))
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -168,10 +170,9 @@ struct LoanHealthCard: View {
         VStack(alignment: alignment, spacing: 2) {
             Text(title).font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
             Text(LoanHealthText.dollars(value, privacyHidden: privacyHidden))
-                .font(.figure(18, .medium))
+                .font(.system(size: 18, weight: .medium, design: .rounded))
                 .monospacedDigit()
                 .foregroundStyle(Theme.ink)
-                .blur(radius: privacyHidden ? 6 : 0)
         }
     }
 
@@ -213,7 +214,6 @@ struct LoanHealthCard: View {
                     Text(LoanHealthText.dollars(value, privacyHidden: privacyHidden))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(Theme.inkSecondary)
-                        .blur(radius: privacyHidden ? 5 : 0)
                 }
             }
         }
@@ -227,7 +227,6 @@ struct LoanHealthCard: View {
         Text(snap.line(privacyHidden: privacyHidden))
             .font(.subheadline)
             .foregroundStyle(Theme.ink)
-            .blur(radius: privacyHidden ? 6 : 0)
             .accessibilityLabel(privacyHidden ? "wstETH rewards hidden" : snap.line())
     }
 
@@ -246,7 +245,6 @@ struct LoanHealthCard: View {
                     rateChip("Borrow", summary?.borrowAPY)
                     rateChip("Earn", summary?.earnAPY ?? summary?.supplyAPY)
                     rateChip("Net", summary?.netCarryAPY ?? summary?.netAPY, signed: true)
-                    Spacer(minLength: 0)
                     Image(systemName: ratesExpanded ? "chevron.up" : "chevron.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(Theme.inkSecondary)
@@ -281,6 +279,7 @@ struct LoanHealthCard: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.paper.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
@@ -319,7 +318,6 @@ struct LoanHealthCard: View {
                      : "Yearly debt cost about \(LoanHealthText.dollars(cost))")
                     .font(.subheadline)
                     .foregroundStyle(Theme.ink)
-                    .blur(radius: privacyHidden ? 6 : 0)
             }
             if summary.includesStaking {
                 Text("Net carry adds wstETH staking to supply yield, then subtracts borrow cost.")
@@ -381,7 +379,6 @@ struct LoanHealthCard: View {
                         Text(line)
                             .font(.subheadline)
                             .foregroundStyle(Theme.ink)
-                            .blur(radius: privacyHidden && liquidationHasPrice(item.value) ? 6 : 0)
                     }
                     .accessibilityLabel(privacyHidden && liquidationHasPrice(item.value)
                         ? "Liquidation price hidden" : line)
@@ -422,14 +419,20 @@ struct LoanHealthCard: View {
             }
             .font(.subheadline)
 
-            privateLine(
-                LoanHealthText.repayLine(report.repayToReach(target), target: target, privacyHidden: privacyHidden),
-                visible: LoanHealthText.repayLine(report.repayToReach(target), target: target)
-            )
-            privateLine(
-                LoanHealthText.addCollateralLine(report.collateralToAdd(target), target: target, privacyHidden: privacyHidden),
-                visible: LoanHealthText.addCollateralLine(report.collateralToAdd(target), target: target)
-            )
+            let repay = report.repayToReach(target)
+            let add = report.collateralToAdd(target)
+            if let met = LoanHealthText.targetAlreadyMet(repay: repay, add: add, target: target) {
+                privateLine(met, visible: met)
+            } else {
+                privateLine(
+                    LoanHealthText.repayLine(repay, target: target, privacyHidden: privacyHidden),
+                    visible: LoanHealthText.repayLine(repay, target: target)
+                )
+                privateLine(
+                    LoanHealthText.addCollateralLine(add, target: target, privacyHidden: privacyHidden),
+                    visible: LoanHealthText.addCollateralLine(add, target: target)
+                )
+            }
             privateLine(
                 LoanHealthText.withdrawLine(report.withdrawableUSD(target), target: target, privacyHidden: privacyHidden),
                 visible: LoanHealthText.withdrawLine(report.withdrawableUSD(target), target: target)
@@ -437,13 +440,13 @@ struct LoanHealthCard: View {
         }
         .padding(12)
         .background(Theme.paper.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .id("whatif")
     }
 
     private func privateLine(_ text: String, visible: String) -> some View {
         Text(text)
             .font(.subheadline)
             .foregroundStyle(Theme.ink)
-            .blur(radius: privacyHidden ? 6 : 0)
             .accessibilityLabel(privacyHidden ? "Loan amount hidden" : visible)
     }
 
@@ -478,13 +481,14 @@ struct LoanHealthCard: View {
     }
 }
 
-/// Arc gauge for a health factor. Full arc is health 3.0 and above.
+/// Arc gauge for a health factor. The arc runs from 1.0 to 5.0, with ticks
+/// at the 1.5 and 2.0 band edges and a cap mark at 5.
 private struct HealthGauge: View {
     let healthFactor: Decimal?
     let band: HealthBand
 
     var body: some View {
-        let progress = gaugeProgress
+        let progress = HealthGaugeScale.progress(healthFactor)
         ZStack {
             Circle()
                 .trim(from: 0.12, to: 0.88)
@@ -495,12 +499,14 @@ private struct HealthGauge: View {
                 .stroke(band.color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                 .rotationEffect(.degrees(90))
                 .animation(.easeInOut(duration: 0.35), value: progress)
+            ForEach([Decimal(string: "1.5")!, Decimal(2), Decimal(5)], id: \.self) { mark in
+                tick(at: HealthGaugeScale.tickProgress(mark), capped: mark == 5)
+            }
             VStack(spacing: 0) {
-                Text(LoanHealthText.healthNumber(healthFactor))
-                    .font(.figure(22, .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(band.color)
                 Text("HF")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.inkSecondary)
+                Text(healthFactor.map { $0 >= 5 ? "5+" : "" } ?? "")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Theme.inkSecondary)
             }
@@ -508,10 +514,13 @@ private struct HealthGauge: View {
         .accessibilityHidden(true)
     }
 
-    private var gaugeProgress: CGFloat {
-        guard let healthFactor, healthFactor > 0 else { return 0 }
-        let capped = min(healthFactor, 3)
-        return CGFloat(NSDecimalNumber(decimal: capped / 3).doubleValue)
+    private func tick(at progress: Double, capped: Bool) -> some View {
+        let angle = Angle.degrees(90 + 360 * (0.12 + 0.76 * progress))
+        return Capsule()
+            .fill(capped ? Theme.amber : Theme.inkSecondary)
+            .frame(width: capped ? 3 : 2, height: capped ? 12 : 8)
+            .offset(y: -52)
+            .rotationEffect(angle)
     }
 }
 
@@ -533,12 +542,68 @@ struct LoanSupplyRow: View {
             Text(shown)
                 .font(.callout)
                 .foregroundStyle(Theme.ink)
-                .blur(radius: privacyHidden ? 6 : 0)
             Spacer()
         }
         .padding(.horizontal, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(privacyHidden ? "\(name), supplied amount hidden, no debt" : line)
+    }
+}
+
+/// Compact portfolio row. The full health card opens from here.
+struct LoanSummaryRow: View {
+    let report: LoanHealthReport
+    var privacyHidden: Bool = false
+    var wstethRewards: WstETHRewardSnapshot? = nil
+    @State private var open = false
+
+    var body: some View {
+        Button { open = true } label: {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(report.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                    Text(summaryLine)
+                        .font(.caption)
+                        .foregroundStyle(Theme.inkSecondary)
+                        .lineLimit(1)
+                }
+                Spacer()
+                if let health = report.healthFactor {
+                    Text(LoanHealthText.healthNumber(health))
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(report.band.color)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(report.band.color.opacity(0.14), in: Capsule())
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+            .padding(14)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Theme.hairline, lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $open) {
+            ScrollView {
+                LoanHealthCard(report: report, privacyHidden: privacyHidden, wstethRewards: wstethRewards)
+                    .padding(16)
+            }
+            .background(Theme.paper)
+            .presentationDetents([.large])
+        }
+        .accessibilityLabel("\(report.name), health \(LoanHealthText.healthNumber(report.healthFactor))")
+    }
+
+    private var summaryLine: String {
+        let apr = wstethRewards?.aprPercent.map { $0 / 100 }
+        guard let rates = report.rateSummary(stakingAPR: apr) else { return report.band.label }
+        let net = (rates.netCarryAPY ?? rates.netAPY).map(LoanHealthText.signedRatePercent) ?? report.band.label
+        return "\(report.band.label), net \(net)"
     }
 }
 
