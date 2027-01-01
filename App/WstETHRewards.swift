@@ -100,22 +100,47 @@ enum WstETHRewards {
         var acquired: Date
     }
 
-    /// wstETH quantity by account, from holdings and Aave collateral legs.
+    /// Remaining wstETH lots by account, from holdings and Aave collateral.
+    /// Each acquisition keeps its own date. A later sale consumes the oldest
+    /// lot first, so a new purchase is not credited with rewards from before
+    /// it was held.
     static func amounts(in lots: [(account: String, asset: String, quantity: Decimal, liability: Bool, date: Date)]) -> [Lot] {
-        var qty: [String: Decimal] = [:]
-        var first: [String: Date] = [:]
-        for lot in lots where lot.asset.uppercased() == WstETHMath.symbol && !lot.liability {
-            qty[lot.account, default: 0] += lot.quantity
-            if let existing = first[lot.account] {
-                if lot.date < existing { first[lot.account] = lot.date }
-            } else {
-                first[lot.account] = lot.date
+        var moves: [String: [(date: Date, qty: Decimal)]] = [:]
+        for lot in lots where lot.asset.uppercased() == WstETHMath.symbol && !lot.liability && lot.quantity != 0 {
+            moves[lot.account, default: []].append((lot.date, lot.quantity))
+        }
+        var out: [Lot] = []
+        for (account, rows) in moves {
+            var open: [(date: Date, qty: Decimal)] = []
+            for row in rows.sorted(by: { $0.date < $1.date }) {
+                if row.qty > 0 {
+                    open.append(row)
+                    continue
+                }
+                var sell = -row.qty
+                while sell > 0, !open.isEmpty {
+                    if open[0].qty <= sell {
+                        sell -= open[0].qty
+                        open.removeFirst()
+                    } else {
+                        open[0].qty -= sell
+                        sell = 0
+                    }
+                }
+            }
+            for lot in open where lot.qty > 0 {
+                out.append(Lot(account: account, amount: lot.qty, acquired: lot.date))
             }
         }
-        return qty.compactMap { account, amount in
-            guard amount > 0, let acquired = first[account] else { return nil }
-            return Lot(account: account, amount: amount, acquired: acquired)
-        }.sorted { $0.account < $1.account }
+        return out.sorted { ($0.account, $0.acquired) < ($1.account, $1.acquired) }
+    }
+
+    /// The lower-bound search returns the first block at or after `target`.
+    /// Rewards need the last block at or before the acquisition, so a later
+    /// block is stepped back by one.
+    static func blockAtOrBefore(target: Int, firstAtOrAfter: Int, timestamp: Int) -> Int {
+        if timestamp > target && firstAtOrAfter > 1 { return firstAtOrAfter - 1 }
+        return firstAtOrAfter
     }
 
     static func refresh(lots: [Lot], ethPriceUSD: Decimal?) async -> [WstETHRewardSnapshot] {
@@ -123,13 +148,14 @@ enum WstETHRewards {
         guard let current = await currentRate() else { return [] }
         let apr = await stakingAPR()
         var baselines = loadBaselines()
-        var out: [WstETHRewardSnapshot] = []
+        var byAccount: [String: [WstETHRewardSnapshot]] = [:]
         for lot in lots {
+            let key = baselineKey(account: lot.account, acquired: lot.acquired)
             let resolved = await resolveBaseline(
-                account: lot.account, acquired: lot.acquired, current: current, baselines: &baselines)
+                account: key, acquired: lot.acquired, current: current, baselines: &baselines)
             guard let earned = WstETHMath.earnedETH(amount: lot.amount, startRate: resolved.rate, currentRate: current)
             else { continue }
-            out.append(WstETHRewardSnapshot(
+            byAccount[lot.account, default: []].append(WstETHRewardSnapshot(
                 amount: lot.amount,
                 earnedETH: earned,
                 earnedUSD: WstETHMath.earnedUSD(earnedETH: earned, ethPriceUSD: ethPriceUSD),
@@ -140,7 +166,16 @@ enum WstETHRewards {
                 account: lot.account))
         }
         saveBaselines(baselines)
-        return out
+        return byAccount.keys.sorted().compactMap { account in
+            guard let rows = byAccount[account], let combined = total(rows) else { return nil }
+            var snap = combined
+            snap.account = account
+            return snap
+        }
+    }
+
+    private static func baselineKey(account: String, acquired: Date) -> String {
+        "\(account)|\(Int(acquired.timeIntervalSince1970))"
     }
 
     static func total(_ rows: [WstETHRewardSnapshot]) -> WstETHRewardSnapshot? {
@@ -226,13 +261,14 @@ enum WstETHRewards {
         if let lowTS = await blockTimestamp(low), lowTS > target {
             low = 1
         }
-        for _ in 0..<24 {
+        for _ in 0..<40 {
             if low >= high { break }
             let mid = (low + high) / 2
             guard let ts = await blockTimestamp(mid) else { return nil }
             if ts < target { low = mid + 1 } else { high = mid }
         }
-        return high
+        guard let ts = await blockTimestamp(high) else { return nil }
+        return blockAtOrBefore(target: target, firstAtOrAfter: high, timestamp: ts)
     }
 
     private static func blockTimestamp(_ number: Int) async -> Int? {

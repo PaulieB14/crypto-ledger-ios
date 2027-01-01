@@ -586,6 +586,26 @@ let tracked = WstETHMath.line(earnedETH: d("0.01"), earnedUSD: 32, aprPercent: d
 check(tracked.contains("since Argus started tracking"), "first-seen baseline is labeled")
 check(WstETHMath.line(earnedETH: 1, earnedUSD: 1, aprPercent: 2, sinceTracking: false, privacyHidden: true) == "wstETH rewards hidden",
       "privacy hides reward line")
+let day1 = Date(timeIntervalSince1970: 1_700_000_000)
+let day2 = Date(timeIntervalSince1970: 1_700_086_400)
+let lots = WstETHRewards.amounts(in: [
+    (account: "Wallet", asset: "WSTETH", quantity: 10, liability: false, date: day1),
+    (account: "Wallet", asset: "WSTETH", quantity: 5, liability: false, date: day2),
+])
+check(lots.count == 2, "later wstETH buys stay separate lots")
+check(lots[0].acquired == day1 && lots[0].amount == 10, "first lot keeps its own date")
+check(lots[1].acquired == day2 && lots[1].amount == 5, "later lot is not given the first baseline")
+let afterSale = WstETHRewards.amounts(in: [
+    (account: "Wallet", asset: "WSTETH", quantity: 10, liability: false, date: day1),
+    (account: "Wallet", asset: "WSTETH", quantity: 5, liability: false, date: day2),
+    (account: "Wallet", asset: "WSTETH", quantity: -4, liability: false, date: day2.addingTimeInterval(60)),
+])
+check(afterSale.count == 2 && afterSale[0].amount == 6 && afterSale[1].amount == 5,
+      "a sale consumes the oldest wstETH lot first")
+check(WstETHRewards.blockAtOrBefore(target: 110, firstAtOrAfter: 8, timestamp: 112) == 7,
+      "historical rate uses the block at or before acquisition")
+check(WstETHRewards.blockAtOrBefore(target: 112, firstAtOrAfter: 8, timestamp: 112) == 8,
+      "a block stamped at the acquisition time is kept")
 
 // No em dash in any copy.
 let copy = [
