@@ -548,6 +548,15 @@ near(LoanHealthText.bufferAfterDrop(d("0.77"), drop: d("0.25")), d("0.6933"), to
      message: "buffer left after a 25 percent drop")
 check(LoanHealthText.targetAlreadyMet(repay: 0, add: 0, target: 2) == "Health is already at 2.0 or higher",
       "repay and add collateral collapse to one line")
+let metLine = LoanHealthText.targetSectionLine(
+    repay: 0, add: 0, withdraw: 34756, target: 2, locale: Locale(identifier: "en_US"))
+check(metLine == "Health is already at 2.0 or higher. Withdraw up to $34,756 and stay at 2.0",
+      "target section collapses the already line and withdraw into one line")
+let hiddenMet = LoanHealthText.targetSectionLine(
+    repay: 0, add: 0, withdraw: 34756, target: 2, locale: Locale(identifier: "en_US"), privacyHidden: true)
+check(hiddenMet?.contains("$34,756") == false, "hidden target line drops the withdraw amount")
+check(LoanHealthText.targetSectionLine(repay: 100, add: 0, withdraw: 10, target: 2) == nil,
+      "target section stays split until the target is met")
 check(HealthBand(healthFactor: d("2.01")).statusLabel == "Comfortable", "above 2 is Comfortable")
 check(HealthBand(healthFactor: d("1.49")).statusLabel == "At risk", "below 1.5 is At risk")
 check(LoanHealthText.combinedLiquidationLine(d("0.48")) == "Liquidation if all collateral falls 48%",

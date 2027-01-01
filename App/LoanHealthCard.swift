@@ -429,8 +429,17 @@ struct LoanHealthCard: View {
 
             let repay = report.repayToReach(target)
             let add = report.collateralToAdd(target)
-            if let met = LoanHealthText.targetAlreadyMet(repay: repay, add: add, target: target) {
-                privateLine(met, visible: met)
+            let withdraw = report.withdrawableUSD(target)
+            if let met = LoanHealthText.targetSectionLine(
+                repay: repay, add: add, withdraw: withdraw, target: target,
+                privacyHidden: privacyHidden
+            ) {
+                privateLine(
+                    met,
+                    visible: LoanHealthText.targetSectionLine(
+                        repay: repay, add: add, withdraw: withdraw, target: target
+                    ) ?? met
+                )
             } else {
                 privateLine(
                     LoanHealthText.repayLine(repay, target: target, privacyHidden: privacyHidden),
@@ -440,11 +449,11 @@ struct LoanHealthCard: View {
                     LoanHealthText.addCollateralLine(add, target: target, privacyHidden: privacyHidden),
                     visible: LoanHealthText.addCollateralLine(add, target: target)
                 )
+                privateLine(
+                    LoanHealthText.withdrawLine(withdraw, target: target, privacyHidden: privacyHidden),
+                    visible: LoanHealthText.withdrawLine(withdraw, target: target)
+                )
             }
-            privateLine(
-                LoanHealthText.withdrawLine(report.withdrawableUSD(target), target: target, privacyHidden: privacyHidden),
-                visible: LoanHealthText.withdrawLine(report.withdrawableUSD(target), target: target)
-            )
         }
         .padding(12)
         .background(Theme.paper.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -526,16 +535,18 @@ private struct HealthGauge: View {
     }
 
     private func tick(at progress: Double, capped: Bool, side: CGFloat) -> some View {
-        // The arc starts at trim 0.12 and is rotated 90 degrees, so a tick
-        // at progress 0 sits on the lower-left end of the gauge.
-        let degrees = 90 + 360 * (0.12 + 0.76 * progress)
-        let radius = side / 2 - 1
+        // Circle trim 0 sits at 3 o'clock and grows clockwise. The gauge then
+        // rotates that arc 90 degrees, so trim 0.12 lands on the lower left.
+        let trim = 0.12 + 0.76 * progress
+        let angle = trim * 2 * Double.pi + Double.pi / 2
+        let radius = side / 2
+        let x = side / 2 + CGFloat(cos(angle)) * radius
+        let y = side / 2 + CGFloat(sin(angle)) * radius
         return Capsule()
             .fill(capped ? Theme.amber : Theme.ink)
-            .frame(width: capped ? 3 : 2.5, height: capped ? 11 : 8)
-            .offset(y: -radius)
-            .rotationEffect(.degrees(degrees))
-            .frame(width: side, height: side)
+            .frame(width: capped ? 3.5 : 3, height: capped ? 14 : 11)
+            .rotationEffect(.radians(angle + .pi / 2))
+            .position(x: x, y: y)
     }
 }
 

@@ -423,6 +423,23 @@ enum LoanHealthText {
         return "Health is already at \(t) or higher"
     }
 
+    /// One line for the target section when health is already at the target.
+    /// Withdraw stays on that same line so the card does not stack two notes.
+    static func targetSectionLine(
+        repay: Decimal?,
+        add: Decimal?,
+        withdraw: Decimal?,
+        target: Decimal,
+        locale: Locale = .current,
+        privacyHidden: Bool = false
+    ) -> String? {
+        guard let met = targetAlreadyMet(repay: repay, add: add, target: target) else { return nil }
+        guard let withdraw, withdraw > 0 else { return met }
+        let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
+        let amount = dollars(withdraw, locale: locale, privacyHidden: privacyHidden)
+        return "\(met). Withdraw up to \(amount) and stay at \(t)"
+    }
+
     /// "4.26%" from a fraction. Rates stay visible in Privacy Mode.
     static func ratePercent(_ fraction: Decimal) -> String {
         let pct = NSDecimalNumber(decimal: fraction * 100).doubleValue
