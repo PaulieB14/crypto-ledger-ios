@@ -166,7 +166,7 @@ struct WalletImportView: View {
                 } header: {
                     Text("Loans")
                 } footer: {
-                    Text("Collateral minus what you owe, from Aave, Spark, Compound, Fluid and Morpho. Receipt tokens (aTokens, cTokens, debt tokens) are left out of the list below so they are not counted twice. Added at the protocol's current price. Tap the holding afterwards to set what you actually paid.")
+                    Text("Collateral minus what you owe, from Aave V3, Aave V4, Spark, Compound, Fluid and Morpho. Receipt tokens (aTokens, cTokens, debt tokens) are left out of the list below so they are not counted twice. Added at the protocol's current price. Tap the holding afterwards to set what you actually paid.")
                 }
             }
             Section {
@@ -255,7 +255,7 @@ struct WalletImportView: View {
                 HStack {
                     Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
                         .foregroundStyle(isOn ? Theme.amber : Color.secondary)
-                    Text(p.protocolName).fontWeight(.semibold)
+                    Text(p.displayName).fontWeight(.semibold)
                     Spacer()
                     Text(p.netUSD, format: .currency(code: "USD"))
                         .monospacedDigit()

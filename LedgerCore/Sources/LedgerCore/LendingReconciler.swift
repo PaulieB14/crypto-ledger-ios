@@ -18,17 +18,25 @@ public enum LendingAccountKey {
     public static let separator = " · "
 
     /// Protocols the importer reads. Keep in step with `Lending.markets`.
-    public static let protocols = ["Aave", "Spark", "Compound", "Fluid", "Morpho"]
+    /// Longest names first so `Aave V4` is not parsed as protocol `Aave`.
+    public static let protocols = ["Aave V4", "Aave", "Spark", "Compound", "Fluid", "Morpho"]
 
-    /// `Aave Base · 0xabc` → ("Aave", "Base", "0xabc"). Nil for anything
-    /// that is not an imported loan account.
+    /// `Aave Base · 0xabc` → ("Aave", "Base", "0xabc").
+    /// `Aave V4 Ethereum, Main · 0xabc` → ("Aave V4", "Ethereum, Main", "0xabc").
+    /// Nil for anything that is not an imported loan account.
     public static func parse(_ accountID: String) -> (protocolName: String, chainLabel: String, wallet: String)? {
         guard isImported(accountID) else { return nil }
         let parts = accountID.components(separatedBy: separator)
-        guard parts.count == 2, let space = parts[0].firstIndex(of: " ") else { return nil }
-        let proto = String(parts[0][..<space])
-        let chain = String(parts[0][parts[0].index(after: space)...])
-        return (proto, chain, normalizedWallet(parts[1]))
+        guard parts.count == 2 else { return nil }
+        let head = parts[0]
+        for proto in protocols.sorted(by: { $0.count > $1.count }) {
+            let prefix = proto + " "
+            guard head.hasPrefix(prefix) else { continue }
+            let chain = String(head.dropFirst(prefix.count))
+            guard !chain.isEmpty else { return nil }
+            return (proto, chain, normalizedWallet(parts[1]))
+        }
+        return nil
     }
 
     /// True for an account a refresh rewrites from the chain
@@ -38,6 +46,15 @@ public enum LendingAccountKey {
     public static func isImported(_ accountID: String) -> Bool {
         protocols.contains { accountID.hasPrefix($0 + " ") }
             && accountID.contains(separator + "0x")
+    }
+
+    /// Chain label stored in the account key may be `Ethereum` or, for V4,
+    /// `Ethereum, Main`. Returns the chain half (`Ethereum`).
+    public static func chainName(fromChainLabel chainLabel: String) -> String {
+        if let comma = chainLabel.firstIndex(of: ",") {
+            return String(chainLabel[..<comma]).trimmingCharacters(in: .whitespaces)
+        }
+        return chainLabel
     }
 
     /// `Aave Ethereum · 0xabc…` — protocol, chain label, full address.

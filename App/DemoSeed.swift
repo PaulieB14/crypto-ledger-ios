@@ -78,6 +78,9 @@ enum DemoSeed {
             "LPT": dec("8.40"),
             "GRT": dec("0.18"),
             "USDC": dec("1"),
+            "USDT": dec("1"),
+            "wstETH": dec("3800"),
+            "cbBTC": dec("64000"),
         ]
     }
 
@@ -95,6 +98,9 @@ enum DemoSeed {
         if showsLoan {
             rows.append(holding("aave-eth", "ETH", "2", "2400", when, account: loanAccount))
             rows.append(liability("aave-usdc", "USDC", "1800", "1", when, account: loanAccount, health: "2.93"))
+            rows.append(holding("aave-v4-wsteth", "wstETH", "10", "1800", when, account: v4LoanAccount))
+            rows.append(holding("aave-v4-cbbtc", "cbBTC", "0.4", "42000", when, account: v4LoanAccount))
+            rows.append(liability("aave-v4-usdt", "USDT", "12000", "1", when, account: v4LoanAccount, health: "1.92"))
         }
         if showsStaking {
             rows.append(holding("stakewise", "ETH", "1.25", "2100", when, account: "StakeWise Genesis Vault"))
@@ -113,6 +119,7 @@ enum DemoSeed {
     }
 
     static let loanAccount = "Aave Ethereum · 0xdemo…c0de"
+    static let v4LoanAccount = "Aave V4 Ethereum, Main, 0x94e7a5dcbe816e498b89ab752661904e2f56c485 · 0xdemo…c0de"
     static let lptAccount = "Livepeer Orchestrator 0xa0…b82f"
     static let grtAccount = "The Graph Indexer 0x9f…21aa"
 
@@ -126,6 +133,14 @@ enum DemoSeed {
             HealthLeg(symbol: "USDC", amount: 1800, priceUSD: 1),
         ]
         let reported = LoanMath.healthFactor(collateral: collateral, debt: debt) ?? dec("2.93")
+        let v4Collateral = [
+            HealthLeg(symbol: "wstETH", amount: 10, priceUSD: spots["wstETH"], liquidationThreshold: dec("0.82")),
+            HealthLeg(symbol: "cbBTC", amount: dec("0.4"), priceUSD: spots["cbBTC"], liquidationThreshold: dec("0.85")),
+        ]
+        let v4Debt = [
+            HealthLeg(symbol: "USDT", amount: 12000, priceUSD: 1),
+        ]
+        let v4Reported = LoanMath.healthFactor(collateral: v4Collateral, debt: v4Debt) ?? dec("1.92")
         return [
             LoanHealthReport(
                 id: loanAccount,
@@ -134,6 +149,15 @@ enum DemoSeed {
                               legsComplete: true, fromAPI: false),
                 updatedAt: Date(),
                 protocolName: "Aave",
+                fullyRead: true
+            ),
+            LoanHealthReport(
+                id: v4LoanAccount,
+                name: "Aave V4, Main",
+                status: .read(reported: v4Reported, collateral: v4Collateral, debt: v4Debt,
+                              legsComplete: true, fromAPI: false),
+                updatedAt: Date(),
+                protocolName: "Aave V4",
                 fullyRead: true
             ),
         ]

@@ -53,6 +53,15 @@ struct LendingReconcilerTests {
         #expect(LendingAccountKey.legacyAccountID(protocolName: "Aave", chainLabel: "Ethereum") == "Aave Ethereum")
         #expect(LendingAccountKey.accountID(protocolName: "Spark", chainLabel: "Ethereum", wallet: raw)
                 != LendingAccountKey.accountID(protocolName: "Aave", chainLabel: "Ethereum", wallet: raw))
+        let v4 = LendingAccountKey.accountID(
+            protocolName: "Aave V4",
+            chainLabel: "Ethereum, Main, 0x94e7a5dcbe816e498b89ab752661904e2f56c485",
+            wallet: raw)
+        let parsed = LendingAccountKey.parse(v4)
+        #expect(parsed?.protocolName == "Aave V4")
+        #expect(parsed?.chainLabel == "Ethereum, Main, 0x94e7a5dcbe816e498b89ab752661904e2f56c485")
+        #expect(LendingAccountKey.chainName(fromChainLabel: parsed?.chainLabel ?? "") == "Ethereum")
+        #expect(LendingAccountKey.parse("Aave Ethereum · " + raw.lowercased())?.protocolName == "Aave")
     }
 
     @Test("Two wallets on one market do not overwrite each other")

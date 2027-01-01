@@ -299,8 +299,8 @@ extension HoldingsRefresh {
         var known: [String: Set<String>] = [:]
         for id in Set(entries.map(\.accountID)) {
             guard let (proto, chain, wallet) = LendingAccountKey.parse(id),
-                  let c = WalletChain.allCases.first(where: { $0.label == chain }) else { continue }
-            known[wallet, default: []].insert(Lending.scopeKey(proto, c))
+                  let c = Self.walletChain(fromAccountLabel: chain) else { continue }
+            known[wallet, default: []].insert(Self.knownScope(proto: proto, chain: c))
         }
         let accounts = Set(entries.map(\.accountID))
         let dismissed = dismissedLoans
@@ -336,7 +336,7 @@ extension HoldingsRefresh {
             if sweep && !scan.answered.isEmpty { swept = true }
             var seen = Set<String>()
             for position in scan.positions {
-                seen.insert(Lending.scopeKey(position.protocolName, WalletChain(rawValue: position.chain) ?? .ethereum))
+                seen.insert(Self.seenScope(position))
                 if accounts.contains(position.accountLabel) || accounts.contains(position.legacyAccountLabel) {
                     // Loans already in the ledger: make sure each leg is repriced by contract.
                     Lending.rememberContracts(for: position)
@@ -365,24 +365,14 @@ extension HoldingsRefresh {
             // cleared: there was no position to build an update from.
             // A loan we hold whose read failed (and the API had nothing): the
             // health card says "unknown" rather than leaving the loan out.
-            for key in mine where scan.failed.contains(key) && !seen.contains(key) {
-                let parts = key.split(separator: ":")
-                guard parts.count == 2, let chain = WalletChain(rawValue: String(parts[1])),
-                      ["Aave", "Spark"].contains(String(parts[0])) else { continue }
-                let proto = String(parts[0])
-                health.append(LoanHealthReport(
-                    id: LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet),
-                    name: "\(proto) \(chain.label)", status: .unknown, updatedAt: now, protocolName: proto))
+            for key in mine where scan.failed.contains(key) {
+                Self.appendUnknownHealth(key: key, wallet: wallet, accounts: accounts, entries: entries,
+                                         into: &health, at: now, seen: seen,
+                                         seenAccounts: Set(scan.positions.map(\.accountLabel)))
             }
-            for key in mine where scan.answered.contains(key) && !seen.contains(key) {
-                let parts = key.split(separator: ":")
-                guard parts.count == 2, let chain = WalletChain(rawValue: String(parts[1])) else { continue }
-                let proto = String(parts[0])
-                closed.insert(LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet))
-                updates.append(LendingRefreshUpdate(
-                    accountID: LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet),
-                    legacyAccountID: LendingAccountKey.legacyAccountID(protocolName: proto, chainLabel: chain.label),
-                    debt: [:], collateral: [:], fullyRead: true, healthFactor: nil))
+            for key in mine where scan.answered.contains(key) {
+                Self.closeAnswered(key: key, wallet: wallet, accounts: accounts, entries: entries,
+                                   closed: &closed, updates: &updates, seenAccounts: Set(scan.positions.map(\.accountLabel)))
             }
         }
         if swept { lastLoanSweep = Date() }
@@ -416,8 +406,8 @@ extension HoldingsRefresh {
         var known: [String: Set<String>] = [:]
         for id in Set(entries.map(\.accountID)) {
             guard let (proto, chain, wallet) = LendingAccountKey.parse(id),
-                  let c = WalletChain.allCases.first(where: { $0.label == chain }) else { continue }
-            known[wallet, default: []].insert(Lending.scopeKey(proto, c))
+                  let c = Self.walletChain(fromAccountLabel: chain) else { continue }
+            known[wallet, default: []].insert(Self.knownScope(proto: proto, chain: c))
         }
         let accounts = Set(entries.map(\.accountID))
         var out = LoanHealthRead()
@@ -430,22 +420,23 @@ extension HoldingsRefresh {
             let scan = await Lending.scan(address: address, chains: Array(WalletChain.allCases), only: mine)
             var seen = Set<String>()
             for position in scan.positions {
-                seen.insert(Lending.scopeKey(position.protocolName, WalletChain(rawValue: position.chain) ?? .ethereum))
+                seen.insert(Self.seenScope(position))
                 guard accounts.contains(position.accountLabel) || accounts.contains(position.legacyAccountLabel),
                       let report = healthReport(position, at: now) else { continue }
                 out.reports.append(report)
             }
-            for key in mine where !seen.contains(key) {
-                let parts = key.split(separator: ":")
-                guard parts.count == 2, let chain = WalletChain(rawValue: String(parts[1])),
-                      ["Aave", "Spark"].contains(String(parts[0])) else { continue }
-                let proto = String(parts[0])
-                let id = LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet)
+            for key in mine {
                 if scan.failed.contains(key) {
-                    out.reports.append(LoanHealthReport(id: id, name: "\(proto) \(chain.label)",
-                                                        status: .unknown, updatedAt: now, protocolName: proto))
+                    Self.appendUnknownHealth(key: key, wallet: wallet, accounts: accounts, entries: entries,
+                                             into: &out.reports, at: now, seen: seen,
+                                             seenAccounts: Set(scan.positions.map(\.accountLabel)))
                 } else if scan.answered.contains(key) {
-                    out.closed.insert(id)
+                    var closed = Set<String>()
+                    var updates: [LendingRefreshUpdate] = []
+                    Self.closeAnswered(key: key, wallet: wallet, accounts: accounts, entries: entries,
+                                       closed: &closed, updates: &updates,
+                                       seenAccounts: Set(scan.positions.map(\.accountLabel)))
+                    out.closed.formUnion(closed)
                 }
             }
         }
@@ -522,11 +513,121 @@ extension HoldingsRefresh {
         // facts by `LoanClassifier`, the same way for every protocol.
         let chainRead = p.source == .onchain && p.fullyRead
         return LoanHealthReport(
-            id: p.accountLabel, name: p.legacyAccountLabel,
+            id: p.accountLabel, name: p.displayName,
             status: .read(reported: p.healthFactor, collateral: collateral, debt: debt,
                           legsComplete: p.source == .aaveAPI || p.fullyRead, fromAPI: p.source == .aaveAPI),
             updatedAt: date, protocolName: p.protocolName,
             collateralUSD: p.collateralUSD, debtUSD: p.debtUSD, fullyRead: chainRead)
+    }
+
+    static func walletChain(fromAccountLabel label: String) -> WalletChain? {
+        let name = LendingAccountKey.chainName(fromChainLabel: label)
+        return WalletChain.allCases.first { $0.label == name }
+    }
+
+    static func knownScope(proto: String, chain: WalletChain) -> String {
+        proto == "Aave V4" ? Lending.v4ScopeKey(chain) : Lending.scopeKey(proto, chain)
+    }
+
+    static func seenScope(_ position: Lending.Position) -> String {
+        let chain = WalletChain(rawValue: position.chain) ?? .ethereum
+        if position.protocolName == "Aave V4" {
+            return Lending.v4ScopeKey(chain, spoke: position.spokeAddress)
+        }
+        return Lending.scopeKey(position.protocolName, chain)
+    }
+
+    /// A V4 refresh asks at chain level (`Aave V4:ethereum`). A failed or
+    /// empty answer has to land on the spoke accounts already in the ledger.
+    private static func v4Accounts(wallet: String, chain: WalletChain, entries: [LedgerEntry],
+                                   accounts: Set<String>) -> [String] {
+        accounts.filter { id in
+            guard let parsed = LendingAccountKey.parse(id),
+                  parsed.protocolName == "Aave V4",
+                  parsed.wallet == wallet,
+                  walletChain(fromAccountLabel: parsed.chainLabel) == chain else { return false }
+            return entries.contains { $0.accountID == id }
+        }.sorted()
+    }
+
+    private static func appendUnknownHealth(
+        key: String, wallet: String, accounts: Set<String>, entries: [LedgerEntry],
+        into health: inout [LoanHealthReport], at now: Date, seen: Set<String>,
+        seenAccounts: Set<String>
+    ) {
+        if seen.contains(key) { return }
+        let parts = key.split(separator: ":")
+        if parts.count == 2, let chain = WalletChain(rawValue: String(parts[1])),
+           ["Aave", "Spark"].contains(String(parts[0])) {
+            let proto = String(parts[0])
+            health.append(LoanHealthReport(
+                id: LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet),
+                name: "\(proto) \(chain.label)", status: .unknown, updatedAt: now, protocolName: proto))
+            return
+        }
+        guard parts.count >= 2, String(parts[0]) == "Aave V4",
+              let chain = WalletChain(rawValue: String(parts[1])) else { return }
+        let spokeFilter = parts.count >= 3 ? String(parts[2]).lowercased() : nil
+        for id in v4Accounts(wallet: wallet, chain: chain, entries: entries, accounts: accounts) {
+            if seenAccounts.contains(id) { continue }
+            if let spokeFilter, !id.lowercased().contains(spokeFilter) { continue }
+            if health.contains(where: { $0.id == id }) { continue }
+            health.append(LoanHealthReport(id: id, name: v4DisplayName(id), status: .unknown,
+                                           updatedAt: now, protocolName: "Aave V4"))
+        }
+    }
+
+    private static func v4DisplayName(_ accountID: String) -> String {
+        guard let parsed = LendingAccountKey.parse(accountID) else { return "Aave V4" }
+        let bits = parsed.chainLabel.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        if bits.count >= 2, !bits[1].isEmpty { return "Aave V4, \(bits[1])" }
+        return "Aave V4"
+    }
+
+    private static func closeAnswered(
+        key: String, wallet: String, accounts: Set<String>, entries: [LedgerEntry],
+        closed: inout Set<String>, updates: inout [LendingRefreshUpdate],
+        seenAccounts: Set<String>
+    ) {
+        let parts = key.split(separator: ":")
+        if parts.count == 2, let chain = WalletChain(rawValue: String(parts[1])) {
+            let proto = String(parts[0])
+            guard proto != "Aave V4" else {
+                for id in v4Accounts(wallet: wallet, chain: chain, entries: entries, accounts: accounts)
+                where !seenAccounts.contains(id) {
+                    closed.insert(id)
+                    updates.append(LendingRefreshUpdate(
+                        accountID: id,
+                        legacyAccountID: LendingAccountKey.parse(id).map {
+                            LendingAccountKey.legacyAccountID(protocolName: $0.protocolName, chainLabel: $0.chainLabel)
+                        } ?? id,
+                        debt: [:], collateral: [:], fullyRead: true, healthFactor: nil))
+                }
+                return
+            }
+            let v3id = LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet)
+            if seenAccounts.contains(v3id) { return }
+            let id = LendingAccountKey.accountID(protocolName: proto, chainLabel: chain.label, wallet: wallet)
+            closed.insert(id)
+            updates.append(LendingRefreshUpdate(
+                accountID: id,
+                legacyAccountID: LendingAccountKey.legacyAccountID(protocolName: proto, chainLabel: chain.label),
+                debt: [:], collateral: [:], fullyRead: true, healthFactor: nil))
+            return
+        }
+        guard parts.count >= 3, String(parts[0]) == "Aave V4",
+              let chain = WalletChain(rawValue: String(parts[1])) else { return }
+        let spoke = String(parts[2]).lowercased()
+        for id in v4Accounts(wallet: wallet, chain: chain, entries: entries, accounts: accounts)
+        where id.lowercased().contains(spoke) {
+            closed.insert(id)
+            updates.append(LendingRefreshUpdate(
+                accountID: id,
+                legacyAccountID: LendingAccountKey.parse(id).map {
+                    LendingAccountKey.legacyAccountID(protocolName: $0.protocolName, chainLabel: $0.chainLabel)
+                } ?? id,
+                debt: [:], collateral: [:], fullyRead: true, healthFactor: nil))
+        }
     }
 
     static let loanSweepInterval: TimeInterval = 30 * 24 * 3600
