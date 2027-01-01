@@ -216,6 +216,24 @@ struct NetWorthView: View {
         .onChange(of: smallBalanceCustom) { _, _ in smallBalanceShowingAll = false }
     }
 
+    /// Loan and what-if frames show the full card. The portfolio frame uses
+    /// the compact summary row.
+    private var demoFullLoanCard: Bool {
+        #if DEBUG
+        DemoSeed.isEnabled && (DemoSeed.screen == "loan" || DemoSeed.screen == "whatif")
+        #else
+        false
+        #endif
+    }
+
+    private var demoShowsRewards: Bool {
+        #if DEBUG
+        DemoSeed.isEnabled && DemoSeed.screen == "staking"
+        #else
+        false
+        #endif
+    }
+
     private var demoWhatIfDrop: Double {
         #if DEBUG
         DemoSeed.isEnabled && DemoSeed.screen == "whatif" ? 0.25 : 0
@@ -322,10 +340,23 @@ struct NetWorthView: View {
                     }
 
                     ForEach(store.loanHealth) { report in
-                        LoanStateView(report: report, privacyHidden: privacyHidden,
-                                      initialDrop: demoWhatIfDrop,
-                                      wstethRewards: store.wstethReward(for: report))
-                            .id("loan")
+                        if demoFullLoanCard {
+                            LoanStateView(report: report, privacyHidden: privacyHidden,
+                                          initialDrop: demoWhatIfDrop,
+                                          wstethRewards: store.wstethReward(for: report))
+                                .id(report.id == store.loanHealth.first?.id ? "loan" : report.id)
+                        } else if report.state == .hasDebt || report.unknownReason != nil {
+                            LoanSummaryRow(report: report, privacyHidden: privacyHidden,
+                                           wstethRewards: store.wstethReward(for: report))
+                        } else {
+                            LoanStateView(report: report, privacyHidden: privacyHidden,
+                                          wstethRewards: store.wstethReward(for: report))
+                        }
+                    }
+
+                    if let rewards = store.wstethRewardTotal, demoShowsRewards {
+                        wstethRewardsCard(rewards)
+                            .id("rewards")
                     }
 
                     if !store.newLoans.isEmpty {
@@ -365,8 +396,9 @@ struct NetWorthView: View {
         let target: (String, UnitPoint)? = switch DemoSeed.screen {
         case "dust": ("holdings", .top)
         case "shown": ("holdings-note", .bottom)
-        case "staking": ("holdings", .top)
-        case "loan", "whatif": ("loan", .top)
+        case "staking": ("rewards", .center)
+        case "loan": ("loan", .top)
+        case "whatif": ("whatif", .center)
         default: nil
         }
         guard let target else { return }
@@ -375,6 +407,25 @@ struct NetWorthView: View {
         }
     }
     #endif
+
+    private func wstethRewardsCard(_ rewards: WstETHRewardSnapshot) -> some View {
+        Card(title: "Staking rewards", systemImage: "leaf") {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(privacyHidden ? PrivacyMode.redacted : rewards.earnedETH.formatted(.number.precision(.fractionLength(2...4))) + " ETH")
+                    .font(.system(size: 28, weight: .medium, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.ink)
+                if let usd = rewards.earnedUSD {
+                    Text(LoanHealthText.dollars(usd, privacyHidden: privacyHidden))
+                        .font(.headline.monospacedDigit())
+                        .foregroundStyle(Theme.gain)
+                }
+                Text(rewards.line(privacyHidden: privacyHidden))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+        }
+    }
 
     /// Loans found on a wallet you imported, since the last import. Asked,
     /// not added: a loan you entered by hand may be the same one.
@@ -619,7 +670,6 @@ struct NetWorthView: View {
                         .font(.figure(15, .medium))
                         .monospacedDigit()
                         .foregroundStyle(up ? Theme.gain : Theme.loss)
-                        .blur(radius: privacyHidden ? 6 : 0)
                 }
                 Spacer(minLength: 0)
             }
@@ -851,10 +901,10 @@ private struct HeroCard: View {
 
             HStack(alignment: .top, spacing: 1) {
                 Text(privacyHidden ? PrivacyMode.redacted : currentValue.formatted(.currency(code: "USD")))
-                    .font(.figure(heroSize, .medium)).monospacedDigit()
+                    .font(.system(size: heroSize, weight: .medium, design: .rounded))
+                    .monospacedDigit()
                     .contentTransition(.numericText())
                     .foregroundStyle(Theme.ink)
-                    .blur(radius: privacyHidden ? 10 : 0)
                     .minimumScaleFactor(0.5).lineLimit(1)
                     .dynamicTypeSize(.xSmall ... .accessibility2)
                     .accessibilityLabel(PrivacyMode.accessibilityMoney(
@@ -870,9 +920,14 @@ private struct HeroCard: View {
             // Market PnL, with deposits taken out. Today and 7d sit side by
             // side so a new holding cannot masquerade as a gain.
             if todayPnL != nil || weekPnL != nil {
-                HStack(alignment: .top, spacing: 12) {
-                    if let todayPnL { pnlColumn("Today", todayPnL) }
-                    if let weekPnL { pnlColumn("7d", weekPnL) }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .top, spacing: 12) {
+                        if let todayPnL { pnlColumn("Today", todayPnL) }
+                        if let weekPnL { pnlColumn("7d", weekPnL) }
+                    }
+                    Text("Market move, deposits excluded")
+                        .font(.caption2)
+                        .foregroundStyle(Theme.inkSecondary)
                 }
             }
 
@@ -913,7 +968,6 @@ private struct HeroCard: View {
                     .minimumScaleFactor(0.6)
             }
             .foregroundStyle(up ? Theme.gain : Theme.loss)
-            .blur(radius: privacyHidden ? 6 : 0)
             if let pct {
                 Text("\(up ? "+" : "-")\(pct, format: .number.precision(.fractionLength(2)))%")
                     .font(.figure(12, .semibold))
@@ -925,11 +979,6 @@ private struct HeroCard: View {
                     .background((up ? Theme.gain : Theme.loss).opacity(0.14), in: Capsule())
                     .foregroundStyle(up ? Theme.gain : Theme.loss)
             }
-            Text("Market move, deposits excluded")
-                .font(.caption2)
-                .foregroundStyle(Theme.inkSecondary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
@@ -977,8 +1026,7 @@ private struct HeroCard: View {
             RoundedRectangle(cornerRadius: 2).fill(color).frame(width: 8, height: 8)
             Text(label).font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
             Text(privacyHidden ? PrivacyMode.redacted : USDFormat.display(value, fractionDigits: 0...0))
-                .font(.figure(12)).monospacedDigit().foregroundStyle(Theme.ink)
-                .blur(radius: privacyHidden ? 6 : 0)
+                .font(.system(size: 12, weight: .medium, design: .rounded)).monospacedDigit().foregroundStyle(Theme.ink)
                 .accessibilityLabel(PrivacyMode.accessibilityMoney(value.formatted(.currency(code: "USD")), hidden: privacyHidden))
         }
     }
@@ -999,8 +1047,7 @@ private struct HoldingRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(position.assetID).fontWeight(.semibold)
                 Text(PrivacyMode.quantity(position.qty.formatted(.number.precision(.significantDigits(1...8))), hidden: privacyHidden))
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                    .blur(radius: privacyHidden ? 5 : 0)
+                    .font(.caption).monospacedDigit().foregroundStyle(Theme.inkSecondary)
                 // One row per asset, so staked ETH and wallet ETH share one
                 // row. Without this line the merged total looks like a single
                 // wallet balance, which is the wrong story.
@@ -1018,40 +1065,43 @@ private struct HoldingRow: View {
                 // detail screen this row opens.
                 if stakedWith.isEmpty {
                     if !position.byAccount.isEmpty {
-                        Text(position.byAccount.map(\.shortLabel).joined(separator: " · "))
-                            .font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
+                        Text(position.byAccount.map(Self.accountLine).joined(separator: " · "))
+                            .font(.caption)
+                            .foregroundStyle(Theme.inkSecondary)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
                     if let line = StakedDelegates.summary(stakedWith.map { (kind: $0.kind, name: $0.displayName) }) {
                         Text(line)
-                            .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                            .font(.caption)
+                            .foregroundStyle(Theme.inkSecondary)
+                            .lineLimit(2)
                     }
                     let split = StakedDelegates.split(position.byAccount.map { (account: $0.accountID, qty: $0.qty) },
                                                       stakedAccounts: Set(stakedWith.map(\.account)))
                     if split.liquid > 0 {
                         Text("Staked " + Self.compact(split.staked) + " · Liquid " + Self.compact(split.liquid))
-                            .font(.caption2).monospacedDigit().foregroundStyle(.tertiary).lineLimit(1)
+                            .font(.caption).monospacedDigit().foregroundStyle(Theme.inkSecondary).lineLimit(2)
                     }
                 }
             }
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 if let value = position.marketValueUSD {
-                    Text(PrivacyMode.money(USDFormat.display(position.isLiability ? -value : value), hidden: privacyHidden))
-                        .font(.figure(16, .medium))
+                    Text(PrivacyMode.money(Self.holdingMoney(position.isLiability ? -value : value), hidden: privacyHidden))
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText())
                         .foregroundStyle(Theme.ink)
-                        .blur(radius: privacyHidden ? 6 : 0)
                 } else {
                     Text("No price").foregroundStyle(.secondary)
                 }
                 if let unrealized = position.unrealizedUSD {
-                    Text(PrivacyMode.money(USDFormat.display(unrealized), hidden: privacyHidden))
+                    Text(PrivacyMode.money(Self.signedMoney(unrealized), hidden: privacyHidden))
                         .font(.caption).monospacedDigit()
                         .contentTransition(.numericText())
                         .foregroundStyle(unrealized >= 0 ? Theme.gain : Theme.loss)
-                        .blur(radius: privacyHidden ? 5 : 0)
                 }
             }
             Image(systemName: "chevron.right")
@@ -1085,6 +1135,28 @@ private struct HoldingRow: View {
     }
     static func compact(_ q: Decimal) -> String {
         q.formatted(.number.notation(.compactName).precision(.significantDigits(1...4)))
+    }
+
+    /// Holdings use whole dollars with grouping, so $32,000 and $3,528 match.
+    static func holdingMoney(_ value: Decimal) -> String {
+        value.formatted(.currency(code: "USD").precision(.fractionLength(0)).locale(Locale(identifier: "en_US")))
+    }
+
+    static func signedMoney(_ value: Decimal) -> String {
+        let body = holdingMoney(abs(value))
+        if value > 0 { return "+" + body }
+        if value < 0 { return "-" + body }
+        return body
+    }
+
+    static func accountLine(_ part: AccountQty) -> String {
+        let qty = part.qty.formatted(.number.precision(.fractionLength(0...4)))
+        return "\(qty) \(readableAccount(part.accountID))"
+    }
+
+    static func readableAccount(_ account: String) -> String {
+        if account.hasPrefix("Wallet ") { return String(account.dropFirst(7)) }
+        return account
     }
 }
 

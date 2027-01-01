@@ -113,13 +113,13 @@ Six frames. Same layout on every frame so the set reads as one brand, not six ad
 1. Headline on the image: `Net worth, updated on open.`
    Screen: `portfolio`. Hero net worth, positive Today and 7d gains, the chart, and a fresh Updated time.
 2. Headline on the image: `See Aave loan health.`
-   Screen: `loan`. Aave Ethereum health card in the healthy band, with liquidation prices.
+   Screen: `loan`. Aave V4 health card, with the gauge, rates, and liquidation drop.
 3. Headline on the image: `Try a price drop first.`
-   Screen: `whatif`. The same Aave card with the what-if slider near 25%, projected health, and the repay and collateral lines.
+   Screen: `whatif`. The same Aave card scrolled so the what-if slider sits mid-frame.
 4. Headline on the image: `Staking stays distinct.`
-   Screen: `staking`. Holdings with staked LPT, GRT delegations, and StakeWise.
+   Screen: `staking`. wstETH staking rewards, plus staked LPT, GRT, and StakeWise.
 5. Headline on the image: `True gains, not deposits.`
-   Screen: `gains`. Today and 7d market gains, plus the Profit and loss card with unrealized total, realized gains, and the FIFO, LIFO, HIFO picker.
+   Screen: `gains`. Today and 7d market gains, plus the Profit and loss card with unrealized total, a realized gain, and the FIFO, LIFO, HIFO picker.
 6. Headline on the image: `Hide balances in one tap.`
    Screen: `privacy`. Portfolio with Privacy Mode on, balances blurred, eye icon visible.
 

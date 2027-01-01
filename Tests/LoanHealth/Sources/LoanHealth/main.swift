@@ -539,6 +539,13 @@ check(v4Report.snapshotLoan?.name == "Aave V4, Main", "widget label is Aave V4, 
 near(v4Report.healthAfterDrop(0), d("1.9235"), tol: d("0.001"), message: "V4 what-if calibrates to reported HF")
 check(v4Report.band == .caution, "HF 1.92 is the watch band")
 check(HealthBand(healthFactor: d("1.92")).statusLabel == "Watch", "HF 1.92 is labeled Watch")
+check(HealthGaugeScale.progress(d("3.31")) < HealthGaugeScale.progress(d("4.41")),
+      "gauge scale separates 3.31 from 4.41")
+check(HealthGaugeScale.progress(d("5.4")) == HealthGaugeScale.progress(5), "health above 5 stays at the cap")
+check(LoanHealthText.bufferBadge(d("0.77"), beforeDrop: true) == "77% buffer before the drop",
+      "what-if buffer says it is before the drop")
+check(LoanHealthText.targetAlreadyMet(repay: 0, add: 0, target: 2) == "Health is already at 2.0 or higher",
+      "repay and add collateral collapse to one line")
 check(HealthBand(healthFactor: d("2.01")).statusLabel == "Comfortable", "above 2 is Comfortable")
 check(HealthBand(healthFactor: d("1.49")).statusLabel == "At risk", "below 1.5 is At risk")
 check(LoanHealthText.combinedLiquidationLine(d("0.48")) == "Liquidation if all collateral falls 48%",

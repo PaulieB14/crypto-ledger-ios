@@ -89,7 +89,8 @@ enum DemoSeed {
         let when = monthsAgo(4)
         var rows = [
             holding("btc", "BTC", "0.5", "42000", when, account: "Manual"),
-            holding("eth", "ETH", "2", "1800", when, account: "Wallet 0xdemo…c0de"),
+            holding("eth", "ETH", "2", "1800", when, account: "Wallet demo.eth"),
+            cash("4200", when),
             holding("sol", "SOL", "8", "90", when, account: "Manual"),
             holding("doge", "DOGE", "40", "0.05", when, account: "Manual"),
             holding("ada", "ADA", "3", "0.20", when, account: "Manual"),
@@ -107,25 +108,33 @@ enum DemoSeed {
             rows.append(holding("lpt", "LPT", "420", "5.10", when, account: lptAccount))
             rows.append(holding("grt", "GRT", "18000", "0.11", when, account: grtAccount))
         }
+        if showsLoan || screen == "staking" {
+            rows.append(holding("wallet-wsteth", "wstETH", "1.5", "2400", when, account: "Wallet demo.eth"))
+        }
+        if screen == "gains" || screen == "portfolio" || screen == "privacy" || screen == "staking" {
+            rows.append(sale("btc-sale", "BTC", "0.05", "58000", daysAgo(12), account: "Manual"))
+            rows.append(cashProceeds("btc-sale-cash", "2900", daysAgo(12)))
+        }
         return rows
     }
 
     static var showsLoan: Bool {
-        ["portfolio", "loan", "whatif", "gains", "privacy"].contains(screen)
+        ["portfolio", "loan", "whatif", "gains", "privacy", "staking"].contains(screen)
     }
 
     static var showsStaking: Bool {
         ["portfolio", "staking", "gains", "privacy"].contains(screen)
     }
 
-    static let loanAccount = "Aave Ethereum · 0xdemo…c0de"
-    static let v4LoanAccount = "Aave V4 Ethereum, Main, 0x94e7a5dcbe816e498b89ab752661904e2f56c485 · 0xdemo…c0de"
+    static let demoWallet = "0x71c4a8e2b9d04f16c3a75e18d2b64f90c1a39e2a"
+    static let loanAccount = "Aave Ethereum · 0x71c4a8e2b9d04f16c3a75e18d2b64f90c1a39e2a"
+    static let v4LoanAccount = "Aave V4 Ethereum, Main, 0x94e7a5dcbe816e498b89ab752661904e2f56c485 · 0x71c4a8e2b9d04f16c3a75e18d2b64f90c1a39e2a"
     static let lptAccount = "Livepeer Orchestrator 0xa0…b82f"
     static let grtAccount = "The Graph Indexer 0x9f…21aa"
 
     /// Demo wstETH rewards for the loan card and holding detail.
     static func wstethRewards() -> [WstETHRewardSnapshot] {
-        guard showsLoan else { return [] }
+        guard showsLoan || screen == "staking" else { return [] }
         let amount = dec("10")
         let earned = dec("0.084")
         return [
@@ -190,19 +199,35 @@ enum DemoSeed {
         return [v4, v3]
     }
 
-    /// A short rise ending on today's net worth, so the hero chart is a line
-    /// rather than the one-day note. Today's point is replaced by the engine.
+    /// Deterministic market-like history: a rise, a dip, and a recovery,
+    /// ending on today's net worth. Cash stays flat so the allocation bar
+    /// can show both segments.
     static func history(endingAt total: Double) -> [NetWorthSnapshot] {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
         let today = calendar.startOfDay(for: Date())
-        let start = total * 0.88
         let days = 28
+        let cash = 4200.0
+        var seed: UInt64 = 0xA17C_5EED
+        func noise() -> Double {
+            seed = seed &* 6364136223846793005 &+ 1
+            let unit = Double(seed % 10_000) / 10_000
+            return (unit - 0.5) * 0.018
+        }
+        var values: [Double] = []
+        var level = total * 0.90
+        for index in 0..<days {
+            let t = Double(index) / Double(days - 1)
+            let drift = total * (0.90 + 0.10 * t)
+            let dip = index >= 16 && index <= 20 ? total * 0.045 : 0
+            level = drift - dip + noise() * total
+            values.append(level)
+        }
+        let scale = total / max(values.last ?? total, 1)
         return (0..<days).map { index in
             let date = calendar.date(byAdding: .day, value: -(days - 1 - index), to: today) ?? today
-            let t = Double(index) / Double(days - 1)
-            let value = start + (total - start) * t
-            return NetWorthSnapshot(date: date, netWorthUSD: value, cashUSD: 0, cryptoUSD: value)
+            let value = values[index] * scale
+            return NetWorthSnapshot(date: date, netWorthUSD: value, cashUSD: cash, cryptoUSD: max(0, value - cash))
         }
     }
 
@@ -210,11 +235,15 @@ enum DemoSeed {
         StakedDelegates.record([
             StakedDelegate(account: lptAccount, protocolName: "Livepeer", symbol: "LPT",
                            kind: .livepeer, address: "0xa0b82f000000000000000000000000000000b82f",
-                           wallets: ["0xdemo"]),
+                           wallets: [demoWallet]),
             StakedDelegate(account: grtAccount, protocolName: "The Graph", symbol: "GRT",
                            kind: .graph, address: "0x9f21aa00000000000000000000000000000021aa",
-                           wallets: ["0xdemo"]),
+                           wallets: [demoWallet]),
         ])
+        UserDefaults.standard.set([
+            "0xa0b82f000000000000000000000000000000b82f": ["name": "northstake.eth", "at": Date().timeIntervalSince1970],
+            "0x9f21aa00000000000000000000000000000021aa": ["name": "ledgerworks.eth", "at": Date().timeIntervalSince1970],
+        ], forKey: "argus.delegateNames.v1")
     }
 
     private static func holding(_ id: String, _ asset: String, _ qty: String, _ cost: String, _ date: Date, account: String) -> LedgerEntry {
@@ -252,6 +281,54 @@ enum DemoSeed {
 
     private static func monthsAgo(_ months: Int) -> Date {
         Calendar(identifier: .gregorian).date(byAdding: .month, value: -months, to: Date()) ?? Date()
+    }
+
+    private static func daysAgo(_ days: Int) -> Date {
+        Calendar(identifier: .gregorian).date(byAdding: .day, value: -days, to: Date()) ?? Date()
+    }
+
+    private static func cash(_ amount: String, _ date: Date) -> LedgerEntry {
+        LedgerEntry(
+            id: "demo-cash",
+            sourceID: "demo",
+            externalRef: "demo-cash",
+            timestamp: date,
+            accountID: "Manual",
+            assetID: "USD",
+            qtyDelta: dec(amount),
+            kind: .deposit,
+            unitPriceUSD: 1
+        )
+    }
+
+    private static func cashProceeds(_ id: String, _ amount: String, _ date: Date) -> LedgerEntry {
+        LedgerEntry(
+            id: "demo-\(id)",
+            sourceID: "demo",
+            externalRef: "demo-\(id)",
+            timestamp: date,
+            accountID: "Manual",
+            assetID: "USD",
+            qtyDelta: dec(amount),
+            kind: .deposit,
+            unitPriceUSD: 1,
+            groupID: "demo-btc-sale"
+        )
+    }
+
+    private static func sale(_ id: String, _ asset: String, _ qty: String, _ price: String, _ date: Date, account: String) -> LedgerEntry {
+        LedgerEntry(
+            id: "demo-\(id)",
+            sourceID: "demo",
+            externalRef: "demo-\(id)",
+            timestamp: date,
+            accountID: account,
+            assetID: asset,
+            qtyDelta: -dec(qty),
+            kind: .sell,
+            unitPriceUSD: dec(price),
+            groupID: "demo-btc-sale"
+        )
     }
 }
 #endif
