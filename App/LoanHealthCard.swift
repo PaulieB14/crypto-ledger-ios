@@ -232,7 +232,7 @@ struct LoanHealthCard: View {
     }
 
     private var rateSummary: LoanRateSummary? {
-        let apr = wstethRewards.map { $0.aprPercent / 100 }
+        let apr = wstethRewards?.aprPercent.map { $0 / 100 }
         return report.rateSummary(stakingAPR: apr)
     }
 
@@ -308,8 +308,8 @@ struct LoanHealthCard: View {
                         .foregroundStyle(Theme.ink)
                 }
             }
-            if summary.includesStaking, let staking = wstethRewards {
-                Text("wstETH staking \(LoanHealthText.ratePercent(staking.aprPercent / 100))")
+            if summary.includesStaking, let staking = wstethRewards, let apr = staking.aprPercent {
+                Text("wstETH staking \(LoanHealthText.ratePercent(apr / 100))")
                     .font(.subheadline)
                     .foregroundStyle(Theme.ink)
             }
