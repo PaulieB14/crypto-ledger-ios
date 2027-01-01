@@ -1,4 +1,4 @@
-# App Store listing draft (1.0.9)
+# App Store listing draft (1.0.10)
 
 Paste into App Store Connect. Counts are on the limit lines.
 The public support site is `docs/index.html` and `docs/privacy.html`.
@@ -14,7 +14,7 @@ words the name does not already index (`crypto` and `tracker` are in the
 name). Do not claim anything about the other app. Say what this one is.
 
 Do not upload until `MARKETING_VERSION` in
-`.github/workflows/testflight.yml` is `1.0.9`. Apple rejects further uploads
+`.github/workflows/testflight.yml` is `1.0.10`. Apple rejects further uploads
 to a closed train.
 
 The Home Screen widget is compiled in CI and is not embedded in this build.

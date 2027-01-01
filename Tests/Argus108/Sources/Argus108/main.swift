@@ -128,6 +128,47 @@ check(MarketPnLMath.today(currentNetWorth: 15000, points: firstDayPoints,
 check(MarketPnLMath.startValue(points: firstDayPoints, before: today) == nil,
       "a same-day snapshot is not a midnight baseline")
 
+// V3 close plus V4 open: collateral and debt move together, net worth unchanged.
+let migrationAt = today.addingTimeInterval(1800)
+let beforeLoan = [
+    MarketPnLMath.LendingBalance(account: "Aave Ethereum · 0xabc", assetID: "WSTETH", qty: d("59.5"), isLiability: false),
+    MarketPnLMath.LendingBalance(account: "Aave Ethereum · 0xabc", assetID: "USDT", qty: d("-105000"), isLiability: true),
+]
+let afterLoan = [
+    MarketPnLMath.LendingBalance(account: "Aave V4 Ethereum, Main · 0xabc", assetID: "WSTETH", qty: d("59.5"), isLiability: false),
+    MarketPnLMath.LendingBalance(account: "Aave V4 Ethereum, Main · 0xabc", assetID: "USDT", qty: d("-105000"), isLiability: true),
+]
+let migrationFlows = MarketPnLMath.lendingTransferFlows(
+    before: beforeLoan, after: afterLoan, at: migrationAt,
+    prices: ["WSTETH": 2000, "USDT": 1])
+let migrationDeposits = MarketPnLMath.netDeposits(
+    flows: migrationFlows, from: today, to: today.addingTimeInterval(7200), spot: [:])
+near(migrationDeposits, 0, tol: d("0.01"), message: "a V3 to V4 migration nets to zero deposits")
+let migrated = MarketPnLMath.compute(currentNetWorth: 151914, startNetWorth: 151000, netDeposits: migrationDeposits)
+near(migrated.amountUSD, 914, message: "migration is not counted as market PnL")
+
+let tiny = MarketPnLMath.compute(currentNetWorth: 14226, startNetWorth: d("4234.58"), netDeposits: 0)
+check(tiny.fraction == nil, "a tiny baseline suppresses the percent")
+near(tiny.amountUSD, d("9991.42"), tol: d("0.01"), message: "the dollar move is still computed")
+let artifact = MarketPnLMath.compute(currentNetWorth: 151914, startNetWorth: 14890, netDeposits: 0)
+check(artifact.fraction == nil, "a move of 100 percent or more suppresses the percent")
+let ordinary = MarketPnLMath.compute(currentNetWorth: 12000, startNetWorth: 11000, netDeposits: 0)
+check(ordinary.fraction != nil, "an ordinary move still shows a percent")
+
+let spiked: [(date: Date, value: Double)] = [
+    (weekAgo, 150_000),
+    (yesterday, 4_000),
+    (today, 151_000),
+]
+let cleaned = NetWorthHistoryMath.cleaned(spiked)
+check(cleaned.count == 2, "a spike that drops more than half and recovers is removed")
+check(cleaned.last?.value == 151_000, "the recovered point stays")
+let cliff: [(date: Date, value: Double)] = [
+    (yesterday, 150_000),
+    (today, 10_000),
+]
+check(NetWorthHistoryMath.cleaned(cliff).count == 1, "a last point that falls more than half is not charted")
+
 // MARK: Privacy
 
 check(PrivacyMode.money("$12,400.00", hidden: true) == PrivacyMode.redacted, "hidden money is redacted")

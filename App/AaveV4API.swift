@@ -101,6 +101,9 @@ enum AaveV4API {
             averageCollateralFactor { value }
             totalCollateral { current { value } }
             totalDebt { current { value } }
+            netSupplyApy { current { value } }
+            netBorrowApy { current { value } }
+            riskPremium { current { value } }
           }
         }
         """
@@ -135,6 +138,29 @@ enum AaveV4API {
             debt.append(leg)
         }
         guard !collateral.isEmpty || !debt.isEmpty else { return nil }
+
+        // Per-leg rates are not on this fallback query. The position totals
+        // still carry Aave's net supply and borrow APY so the card can show
+        // a rate strip, marked as coming from the public API.
+        let supplyAPY = decimal((match["netSupplyApy"] as? [String: Any]).flatMap { ($0["current"] as? [String: Any])?["value"] })
+        let borrowAPY = decimal((match["netBorrowApy"] as? [String: Any]).flatMap { ($0["current"] as? [String: Any])?["value"] })
+        let premium = decimal((match["riskPremium"] as? [String: Any]).flatMap { ($0["current"] as? [String: Any])?["value"] }) ?? 0
+        if let supplyAPY {
+            collateral = collateral.map { leg in
+                var copy = leg
+                copy.supplyAPY = supplyAPY
+                return copy
+            }
+        }
+        if let borrowAPY {
+            let base = premium > 0 ? borrowAPY / (1 + premium) : borrowAPY
+            debt = debt.map { leg in
+                var copy = leg
+                copy.borrowAPY = borrowAPY
+                copy.baseBorrowAPY = base
+                return copy
+            }
+        }
 
         let health = debt.isEmpty ? nil : decimal((match["healthFactor"] as? [String: Any])?["current"])
         AaveAPI.note("V4 chain read failed for \(spoke.name) on \(chain.rawValue); using Aave API")

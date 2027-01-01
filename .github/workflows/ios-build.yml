@@ -48,7 +48,7 @@ jobs:
       - name: Review prompt policy
         run: cd Tests/ReviewPrompt && swift run
 
-      - name: Loan health math
+      - name: Loan health math and wstETH rewards
         # Health factor, liquidation price, what-if and repay math for the
         # health card and widget. Same SwiftPM pattern as the tests above.
         run: cd Tests/LoanHealth && swift run

@@ -323,7 +323,8 @@ struct NetWorthView: View {
 
                     ForEach(store.loanHealth) { report in
                         LoanStateView(report: report, privacyHidden: privacyHidden,
-                                      initialDrop: demoWhatIfDrop)
+                                      initialDrop: demoWhatIfDrop,
+                                      wstethRewards: store.wstethReward(for: report))
                             .id("loan")
                     }
 
@@ -830,8 +831,8 @@ private struct HeroCard: View {
                     Circle().fill(Theme.amber).frame(width: 7, height: 7)
                         .accessibilityHidden(true)
                     Text("NET WORTH")
-                        .font(.caption2.weight(.semibold))
-                        .tracking(0.8)
+                        .font(.rubric(10))
+                        .tracking(0.6)
                         .foregroundStyle(Theme.inkSecondary)
                 }
                 if isRefreshing {
@@ -869,10 +870,9 @@ private struct HeroCard: View {
             // Market PnL, with deposits taken out. Today and 7d sit side by
             // side so a new holding cannot masquerade as a gain.
             if todayPnL != nil || weekPnL != nil {
-                HStack(alignment: .top, spacing: 18) {
+                HStack(alignment: .top, spacing: 12) {
                     if let todayPnL { pnlColumn("Today", todayPnL) }
                     if let weekPnL { pnlColumn("7d", weekPnL) }
-                    Spacer(minLength: 0)
                 }
             }
 
@@ -897,28 +897,41 @@ private struct HeroCard: View {
     private func pnlColumn(_ title: String, _ pnl: MarketPnL) -> some View {
         let up = pnl.amountUSD >= 0
         let pct = pnl.fraction.map { abs(($0 as NSDecimalNumber).doubleValue) * 100 }
-        return VStack(alignment: .leading, spacing: 2) {
+        let amount = privacyHidden ? PrivacyMode.redacted : USDFormat.display(abs(pnl.amountUSD), compactAbove: 1_000)
+        return VStack(alignment: .leading, spacing: 4) {
             Text(title.uppercased())
                 .font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Image(systemName: up ? "chevron.up" : "chevron.down")
                     .font(.system(size: 11, weight: .bold))
                     .accessibilityHidden(true)
-                Text(privacyHidden ? PrivacyMode.redacted : USDFormat.display(abs(pnl.amountUSD)))
+                Text(amount)
+                    .font(.figure(deltaSize, .medium))
                     .monospacedDigit()
                     .contentTransition(.numericText())
-                if let pct {
-                    Text("\(up ? "+" : "-")\(pct, format: .number.precision(.fractionLength(2)))%")
-                        .monospacedDigit()
-                }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
-            .font(.figure(deltaSize, .medium))
             .foregroundStyle(up ? Theme.gain : Theme.loss)
             .blur(radius: privacyHidden ? 6 : 0)
+            if let pct {
+                Text("\(up ? "+" : "-")\(pct, format: .number.precision(.fractionLength(2)))%")
+                    .font(.figure(12, .semibold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background((up ? Theme.gain : Theme.loss).opacity(0.14), in: Capsule())
+                    .foregroundStyle(up ? Theme.gain : Theme.loss)
+            }
             Text("Market move, deposits excluded")
                 .font(.caption2)
                 .foregroundStyle(Theme.inkSecondary)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(privacyHidden
             ? "\(title) market change hidden"
@@ -932,22 +945,27 @@ private struct HeroCard: View {
         let total = cash + crypto
         return VStack(alignment: .leading, spacing: 8) {
             GeometryReader { geo in
-                HStack(spacing: total > 0 ? 1 : 0) {
+                let gap: CGFloat = (cash > 0 && crypto > 0) ? 3 : 0
+                let usable = max(0, geo.size.width - gap)
+                HStack(spacing: gap) {
                     if total > 0 {
-                        Rectangle().fill(Theme.ink)
-                            .frame(width: geo.size.width * crypto / total)
-                        Rectangle().fill(Theme.inkSecondary)
-                            .frame(width: geo.size.width * cash / total)
+                        if crypto > 0 {
+                            Capsule().fill(Theme.amber)
+                                .frame(width: usable * crypto / total)
+                        }
+                        if cash > 0 {
+                            Capsule().fill(Theme.inkSecondary)
+                                .frame(width: usable * cash / total)
+                        }
                     } else {
-                        Rectangle().fill(Theme.hairline)
+                        Capsule().fill(Theme.hairline)
                     }
                 }
             }
-            .frame(height: 6)
-            .clipShape(Capsule())
+            .frame(height: 8)
 
             HStack(spacing: 18) {
-                legend(Theme.ink, "CRYPTO", crypto)
+                legend(Theme.amber, "CRYPTO", crypto)
                 legend(Theme.inkSecondary, "CASH", cash)
                 Spacer()
             }

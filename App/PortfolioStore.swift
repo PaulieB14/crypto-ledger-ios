@@ -29,7 +29,9 @@ final class PortfolioStore {
         var byDay: [Date: NetWorthPoint] = [:]
         for p in reconstructed { byDay[p.date] = p }
         for s in history { byDay[s.date] = NetWorthPoint(date: s.date, value: s.netWorthUSD) }
-        return byDay.values.sorted { $0.date < $1.date }
+        let merged = byDay.values.sorted { $0.date < $1.date }
+        let cleaned = NetWorthHistoryMath.cleaned(merged.map { ($0.date, $0.value) })
+        return cleaned.map { NetWorthPoint(date: $0.date, value: $0.value) }
     }
 
     /// Symbol→id map from the last reconstruction, kept so the chart can be
@@ -87,6 +89,14 @@ final class PortfolioStore {
     private(set) var newLoans: [Lending.Position] = []
     /// One health card per Aave or Spark loan, from the latest refresh.
     private(set) var loanHealth: [LoanHealthReport] = []
+    /// wstETH staking rewards, one row per account that holds wstETH.
+    private(set) var wstethRewards: [WstETHRewardSnapshot] = []
+    /// False until a refresh has read every tracked source in full. Snapshots
+    /// are not recorded while this is false, so a partial read cannot write a
+    /// cliff into the chart.
+    private var readsComplete = false
+    /// Lending quantity changes booked as transfers for market PnL.
+    private var lendingTransfers: [PnLFlow] = LendingTransferStore.load()
 
     private let initialSpot: [String: Decimal]
     private let aggregator: SourceAggregator
@@ -138,6 +148,7 @@ final class PortfolioStore {
             sourceEntries = []
             history = DemoSeed.history(endingAt: DemoSeed.illustrativeNetWorth)
             loanHealth = DemoSeed.loanReports()
+            wstethRewards = DemoSeed.wstethRewards()
             lastUpdatedAt = Date()
             priceSource = .coinGecko
             recompute()
@@ -146,7 +157,8 @@ final class PortfolioStore {
         }
         #endif
         spot = initialSpot
-        history = SnapshotStore.load()
+        history = Self.cleanedHistory(SnapshotStore.load())
+        SnapshotStore.save(history)
         // Restore transactions the user entered in previous sessions, and seed
         // a fallback price from each so restored holdings show a value before
         // the live price refresh lands. Cached holdings stay on screen while
@@ -302,6 +314,8 @@ final class PortfolioStore {
         // under it, because a contract-addressed quote beats a symbol match.
         for (symbol, price) in contractPrices where price > 0 { spot[symbol] = price }
 
+        recordLendingTransfers(before: start, after: manualEntries)
+
         holdingUpdates = updates
         if !updates.isEmpty {
             manualCount = manualEntries.count
@@ -312,8 +326,26 @@ final class PortfolioStore {
             recompute()
             state = .loaded
             lastUpdatedAt = Date()
+        } else {
+            recompute()
         }
+        let pricesReady = snapshot?.assetsMissingPrice.isEmpty ?? false
+        readsComplete = staked.complete && lending.complete && wallet.complete && pricesReady
+        if readsComplete { recordSnapshot() }
+        let lots = WstETHRewards.amounts(in: manualEntries.map {
+            (account: $0.accountID, asset: $0.assetID, quantity: $0.qtyDelta,
+             liability: $0.kind == .liability, date: $0.timestamp)
+        })
+        wstethRewards = await WstETHRewards.refresh(lots: lots, ethPriceUSD: spot["ETH"])
         publishWidgetSnapshot()
+    }
+
+    func wstethReward(for report: LoanHealthReport) -> WstETHRewardSnapshot? {
+        wstethRewards.first { $0.account == report.id }
+    }
+
+    var wstethRewardTotal: WstETHRewardSnapshot? {
+        WstETHRewards.total(wstethRewards)
     }
 
     /// Keep `base` except for accounts the refresh rewrote.
@@ -344,6 +376,9 @@ final class PortfolioStore {
     func markPricesUpdated(at date: Date, source: PriceSource?) {
         lastUpdatedAt = date
         priceSource = source
+        // Cached catalog prices mean the live price read failed. Do not
+        // record that book as today's net worth.
+        if source == .cache { readsComplete = false }
         recomputeMarketPnL()
     }
 
@@ -357,7 +392,7 @@ final class PortfolioStore {
         let flows = allEntries.map {
             PnLFlow(timestamp: $0.timestamp, assetID: $0.assetID, qtyDelta: $0.qtyDelta,
                     isLiability: $0.kind == .liability, unitPriceUSD: $0.unitPriceUSD)
-        }
+        } + lendingTransfers
         todayPnL = MarketPnLMath.today(
             currentNetWorth: snap.netWorthUSD, points: points, flows: flows, spot: spot)
         weekPnL = MarketPnLMath.week(
@@ -489,7 +524,11 @@ final class PortfolioStore {
         // wipe is not a defensible reading of that promise.
         history = []
         SnapshotStore.clear()
+        lendingTransfers = []
+        LendingTransferStore.clear()
+        readsComplete = false
         loanHealth = []
+        wstethRewards = []
         todayPnL = nil
         weekPnL = nil
         publishWidgetSnapshot()
@@ -519,6 +558,9 @@ final class PortfolioStore {
         reconstructed = []
         history = []
         SnapshotStore.clear()
+        lendingTransfers = []
+        LendingTransferStore.clear()
+        readsComplete = false
         for e in entries where e.assetID != "USD" {
             if let p = e.unitPriceUSD, p > 0 { spot[e.assetID] = p }
         }
@@ -542,8 +584,44 @@ final class PortfolioStore {
 
     /// Record (or update) today's net-worth snapshot. one honest point per
     /// calendar day, kept current with the latest value seen that day.
+    private static func cleanedHistory(_ snaps: [NetWorthSnapshot]) -> [NetWorthSnapshot] {
+        let kept = Set(NetWorthHistoryMath.cleaned(snaps.map { ($0.date, $0.netWorthUSD) }).map(\.date))
+        return snaps.filter { kept.contains($0.date) }
+    }
+
+    /// Book loan quantity changes as transfers. The reconciler keeps the
+    /// original entry timestamp, so a V3 close or a V4 open would otherwise
+    /// look like a market move.
+    private func recordLendingTransfers(before: [LedgerEntry], after: [LedgerEntry]) {
+        func balances(_ entries: [LedgerEntry]) -> [MarketPnLMath.LendingBalance] {
+            var qty: [String: MarketPnLMath.LendingBalance] = [:]
+            for entry in entries where LendingAccountKey.isImported(entry.accountID) {
+                let key = "\(entry.accountID)\u{1}\(entry.assetID)\u{1}\(entry.kind == .liability)"
+                let signed = entry.qtyDelta
+                if var row = qty[key] {
+                    row.qty += signed
+                    qty[key] = row
+                } else {
+                    qty[key] = MarketPnLMath.LendingBalance(
+                        account: entry.accountID, assetID: entry.assetID,
+                        qty: signed, isLiability: entry.kind == .liability)
+                }
+            }
+            return Array(qty.values)
+        }
+        var prices = spot
+        for entry in after {
+            if let price = entry.unitPriceUSD, price > 0 { prices[entry.assetID] = price }
+        }
+        let flows = MarketPnLMath.lendingTransferFlows(
+            before: balances(before), after: balances(after), at: Date(), prices: prices)
+        guard !flows.isEmpty else { return }
+        lendingTransfers.append(contentsOf: flows)
+        LendingTransferStore.save(lendingTransfers)
+    }
+
     private func recordSnapshot() {
-        guard let snap = snapshot else { return }
+        guard readsComplete, let snap = snapshot, snap.assetsMissingPrice.isEmpty else { return }
         let nw = (snap.netWorthUSD as NSDecimalNumber).doubleValue
         let cash = (snap.cashUSD as NSDecimalNumber).doubleValue
         let crypto = (snap.cryptoValueUSD as NSDecimalNumber).doubleValue

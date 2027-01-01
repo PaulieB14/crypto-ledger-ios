@@ -11,19 +11,19 @@ struct WalletToken: Identifiable, Hashable, Sendable {
     /// USD price reported by the explorer for THIS contract, when it has one.
     /// Blockscout only carries a rate for tokens it can match to a market feed,
     /// so its presence doubles as the identity check: on a wallet holding 7,942
-    /// tokens, 366 had a rate — and of the two contracts calling themselves
+    /// tokens, 366 had a rate , and of the two contracts calling themselves
     /// "USDC", only the genuine one did.
     let priceUSD: Decimal?
     var id: String { "\(chain):\(contract)" }
 }
 
-/// A holding ready to import — the same symbol summed across every chain it was
+/// A holding ready to import , the same symbol summed across every chain it was
 /// found on (the app tracks holdings by symbol).
 struct WalletHolding: Identifiable, Hashable, Sendable {
     let symbol: String
     let name: String
     let quantity: Decimal
-    /// Lowercased ERC-20 contract address. THE identity of the token — symbols
+    /// Lowercased ERC-20 contract address. THE identity of the token , symbols
     /// are attacker-controlled and routinely impersonated.
     let contract: String
     /// Which chain the contract lives on; the same address means different
@@ -32,7 +32,7 @@ struct WalletHolding: Identifiable, Hashable, Sendable {
     /// Explorer-reported USD price for this exact contract, if any.
     let priceUSD: Decimal?
     /// How many chains this holding was summed across. >1 means `chain` is just
-    /// whichever one won the merge and must NOT be shown as the location — a
+    /// whichever one won the merge and must NOT be shown as the location , a
     /// merged ETH balance reading "zksync" when most of it is on mainnet is
     /// worse than showing no chain at all.
     var chainCount: Int = 1
@@ -47,9 +47,12 @@ struct WalletHolding: Identifiable, Hashable, Sendable {
 struct WalletScan: Sendable {
     let holdings: [WalletHolding]
     let reachedAnyChain: Bool
+    /// True only when every requested chain answered. A partial scan can
+    /// miss a balance and must not be recorded as a net-worth snapshot.
+    let reachedEveryChain: Bool
 }
 
-/// Chains we scan, each via its public Blockscout instance. Keyless — nothing
+/// Chains we scan, each via its public Blockscout instance. Keyless , nothing
 /// secret ships in the app.
 enum WalletChain: String, CaseIterable, Identifiable, Sendable {
     case ethereum, base, arbitrum, polygon, optimism, scroll, zksync, gnosis, celo, unichain, mode, plasma
@@ -78,8 +81,8 @@ enum WalletChain: String, CaseIterable, Identifiable, Sendable {
         /// Blockscout REST: full ERC-20 enumeration plus the native coin.
         case blockscout(host: String)
         /// Public JSON-RPC: native coin ONLY. Listing a wallet's ERC-20s is not
-        /// something an RPC can answer — you cannot enumerate holdings without an
-        /// index — so these chains show the native balance and nothing else.
+        /// something an RPC can answer , you cannot enumerate holdings without an
+        /// index , so these chains show the native balance and nothing else.
         case rpcNativeOnly(url: String)
     }
 
@@ -104,7 +107,7 @@ enum WalletChain: String, CaseIterable, Identifiable, Sendable {
         case .arbitrum: "arbitrum.blockscout.com"
         case .polygon: "polygon.blockscout.com"
         case .optimism: "optimism.blockscout.com"
-        // Added 2026-08-21. Each verified live via /api/v2/stats before shipping —
+        // Added 2026-08-21. Each verified live via /api/v2/stats before shipping ,
         // a Blockscout host that 404s is indistinguishable from an empty wallet,
         // so an unchecked entry would silently report "no coins found".
         case .scroll: "scroll.blockscout.com"
@@ -129,7 +132,7 @@ enum WalletChain: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-/// A basic 0x… 40-hex-char address check. Not a checksum — just enough to avoid
+/// A basic 0x… 40-hex-char address check. Not a checksum , just enough to avoid
 /// firing requests at obvious typos.
 func isValidEVMAddress(_ s: String) -> Bool {
     let a = s.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -145,12 +148,13 @@ enum WalletImporter {
     ///
     /// Returns reachability alongside the holdings. Without it the caller cannot
     /// tell "this address holds nothing" from "every block explorer was
-    /// unreachable" — and it was telling users to double-check a perfectly valid
+    /// unreachable" , and it was telling users to double-check a perfectly valid
     /// address whenever the network was blocked.
     static func fetch(address: String, chains: [WalletChain]) async -> WalletScan {
         let addr = address.trimmingCharacters(in: .whitespacesAndNewlines)
         var found: [WalletToken] = []
         var reachedAnyChain = false
+        var reachedChains = 0
         await withTaskGroup(of: [WalletToken]?.self) { group in
             for chain in chains {
                 group.addTask { await tokens(address: addr, chain: chain) }
@@ -158,13 +162,14 @@ enum WalletImporter {
             for await list in group {
                 guard let list else { continue }   // nil == chain unreachable
                 reachedAnyChain = true
+                reachedChains += 1
                 found.append(contentsOf: list)
             }
         }
         // SUM BY CONTRACT, NEVER BY SYMBOL.
         //
         // Symbols are attacker-controlled. A single mainnet address commonly holds
-        // several airdropped tokens all calling themselves "USDC" — Vitalik's
+        // several airdropped tokens all calling themselves "USDC" , Vitalik's
         // wallet returns 6,687 ERC-20s, topped by junk minted at 10^59 units.
         // Summing by symbol merged those into the real holding, and pricing by
         // symbol then valued the counterfeit at the genuine coin's price. That is
@@ -186,12 +191,13 @@ enum WalletImporter {
             }
         }
         return WalletScan(holdings: byContract.values.sorted { $0.symbol < $1.symbol },
-                          reachedAnyChain: reachedAnyChain)
+                          reachedAnyChain: reachedAnyChain,
+                          reachedEveryChain: !chains.isEmpty && reachedChains == chains.count)
     }
 
     /// nil means the chain could not be reached at all (DNS/TLS/timeout/HTTP
     /// error on BOTH probes). An empty array means it answered and the address
-    /// holds nothing there — a genuinely different fact.
+    /// holds nothing there , a genuinely different fact.
     private static func tokens(address: String, chain: WalletChain) async -> [WalletToken]? {
         // Chains without a keyless indexer: native coin only, over JSON-RPC.
         if case let .rpcNativeOnly(url) = chain.source {
@@ -267,7 +273,7 @@ enum WalletImporter {
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let hex = obj["result"] as? String, hex.hasPrefix("0x") else { return nil }
         // Accumulate into Decimal, NOT UInt64. UInt64 tops out around 1.8e19 wei,
-        // i.e. ~18 coins — so anything but a dust balance would have overflowed
+        // i.e. ~18 coins , so anything but a dust balance would have overflowed
         // and silently reported the wrong number, which is exactly the class of
         // bug this whole change set exists to remove.
         let digits = hex.dropFirst(2)
