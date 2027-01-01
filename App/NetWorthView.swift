@@ -1089,7 +1089,7 @@ private struct HoldingRow: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 2) {
                 if let value = position.marketValueUSD {
-                    Text(PrivacyMode.money(Self.holdingMoney(position.isLiability ? -value : value), hidden: privacyHidden))
+                    Text(PrivacyMode.money(USDFormat.holding(position.isLiability ? -value : value), hidden: privacyHidden))
                         .font(.system(size: 16, weight: .medium, design: .rounded))
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -1098,7 +1098,7 @@ private struct HoldingRow: View {
                     Text("No price").foregroundStyle(.secondary)
                 }
                 if let unrealized = position.unrealizedUSD {
-                    Text(PrivacyMode.money(Self.signedMoney(unrealized), hidden: privacyHidden))
+                    Text(PrivacyMode.money(USDFormat.signedHolding(unrealized), hidden: privacyHidden))
                         .font(.caption).monospacedDigit()
                         .contentTransition(.numericText())
                         .foregroundStyle(unrealized >= 0 ? Theme.gain : Theme.loss)
@@ -1135,18 +1135,6 @@ private struct HoldingRow: View {
     }
     static func compact(_ q: Decimal) -> String {
         q.formatted(.number.notation(.compactName).precision(.significantDigits(1...4)))
-    }
-
-    /// Holdings use whole dollars with grouping, so $32,000 and $3,528 match.
-    static func holdingMoney(_ value: Decimal) -> String {
-        value.formatted(.currency(code: "USD").precision(.fractionLength(0)).locale(Locale(identifier: "en_US")))
-    }
-
-    static func signedMoney(_ value: Decimal) -> String {
-        let body = holdingMoney(abs(value))
-        if value > 0 { return "+" + body }
-        if value < 0 { return "-" + body }
-        return body
     }
 
     static func accountLine(_ part: AccountQty) -> String {
