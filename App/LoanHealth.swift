@@ -399,9 +399,21 @@ enum LoanHealthText {
 
     static func bufferBadge(_ fraction: Decimal?, beforeDrop: Bool = false) -> String {
         guard let fraction else { return "Buffer unknown" }
-        if fraction <= 0 { return beforeDrop ? "At liquidation before the drop" : "At liquidation" }
+        if fraction <= 0 { return beforeDrop ? "At liquidation after the drop" : "At liquidation" }
         let base = "\(percent(fraction)) buffer"
-        return beforeDrop ? "\(base) before the drop" : base
+        return beforeDrop ? "\(base) after the drop" : base
+    }
+
+    /// Buffer left after a uniform price drop. The stored buffer is the drop
+    /// from today's prices that reaches liquidation, so a drop already taken
+    /// leaves `(buffer - drop) / (1 - drop)` of the new prices.
+    static func bufferAfterDrop(_ buffer: Decimal?, drop: Decimal) -> Decimal? {
+        guard let buffer else { return nil }
+        guard drop > 0 else { return buffer }
+        if drop >= buffer { return 0 }
+        let remain = 1 - drop
+        guard remain > 0 else { return 0 }
+        return (buffer - drop) / remain
     }
 
     /// One line when both repay and add-collateral are already satisfied.

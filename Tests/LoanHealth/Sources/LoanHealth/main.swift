@@ -542,8 +542,10 @@ check(HealthBand(healthFactor: d("1.92")).statusLabel == "Watch", "HF 1.92 is la
 check(HealthGaugeScale.progress(d("3.31")) < HealthGaugeScale.progress(d("4.41")),
       "gauge scale separates 3.31 from 4.41")
 check(HealthGaugeScale.progress(d("5.4")) == HealthGaugeScale.progress(5), "health above 5 stays at the cap")
-check(LoanHealthText.bufferBadge(d("0.77"), beforeDrop: true) == "77% buffer before the drop",
-      "what-if buffer says it is before the drop")
+check(LoanHealthText.bufferBadge(d("0.693"), beforeDrop: true) == "69% buffer after the drop",
+      "what-if buffer shows the value left after the drop")
+near(LoanHealthText.bufferAfterDrop(d("0.77"), drop: d("0.25")), d("0.6933"), tol: d("0.001"),
+     message: "buffer left after a 25 percent drop")
 check(LoanHealthText.targetAlreadyMet(repay: 0, add: 0, target: 2) == "Health is already at 2.0 or higher",
       "repay and add collateral collapse to one line")
 check(HealthBand(healthFactor: d("2.01")).statusLabel == "Comfortable", "above 2 is Comfortable")

@@ -22,6 +22,8 @@ struct LoanHealthCard: View {
     var initialDrop: Double = 0
     /// wstETH staking rewards line for this loan, when it holds wstETH.
     var wstethRewards: WstETHRewardSnapshot? = nil
+    /// Screenshot framing: keep the gauge and the what-if slider in one view.
+    var screenshotCompact: Bool = false
     /// Price drop for the what-if slider, 0 to 0.9.
     @State private var drop: Double = 0
     /// Target health factor for repay, add collateral, and withdraw.
@@ -39,11 +41,13 @@ struct LoanHealthCard: View {
             switch report.state {
             case .hasDebt:
                 usageBar
-                assetRows
-                if let wstethRewards {
-                    rewardsLine(wstethRewards)
+                if !screenshotCompact {
+                    assetRows
+                    if let wstethRewards {
+                        rewardsLine(wstethRewards)
+                    }
+                    liquidationRows
                 }
-                liquidationRows
                 whatIf
             case .unknown(let reason):
                 Text(LoanHealthText.unknownLine(reason))
@@ -117,7 +121,9 @@ struct LoanHealthCard: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(band.color)
                 if report.state == .hasDebt {
-                    Text(LoanHealthText.bufferBadge(report.liquidationBuffer(), beforeDrop: drop > 0))
+                    Text(LoanHealthText.bufferBadge(
+                        LoanHealthText.bufferAfterDrop(report.liquidationBuffer(), drop: Decimal(drop)),
+                        beforeDrop: drop > 0))
                         .font(.caption.weight(.semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -410,9 +416,11 @@ struct LoanHealthCard: View {
                     .monospacedDigit()
                     .foregroundStyle(HealthBand(healthFactor: after).color)
             }
-            Text("Stablecoins hold their price in this estimate. The gauge follows this drop.")
-                .font(.caption2)
-                .foregroundStyle(Theme.inkSecondary)
+            if !screenshotCompact {
+                Text("Stablecoins hold their price in this estimate. The gauge follows this drop.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.inkSecondary)
+            }
 
             Stepper(value: $targetHF, in: 1.1...3.0, step: 0.1) {
                 LabeledContent("Target health", value: LoanHealthText.healthNumber(target))
@@ -499,8 +507,11 @@ private struct HealthGauge: View {
                 .stroke(band.color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
                 .rotationEffect(.degrees(90))
                 .animation(.easeInOut(duration: 0.35), value: progress)
-            ForEach([Decimal(string: "1.5")!, Decimal(2), Decimal(5)], id: \.self) { mark in
-                tick(at: HealthGaugeScale.tickProgress(mark), capped: mark == 5)
+            GeometryReader { geo in
+                let side = min(geo.size.width, geo.size.height)
+                ForEach([Decimal(string: "1.5")!, Decimal(2), Decimal(5)], id: \.self) { mark in
+                    tick(at: HealthGaugeScale.tickProgress(mark), capped: mark == 5, side: side)
+                }
             }
             VStack(spacing: 0) {
                 Text("HF")
@@ -514,13 +525,17 @@ private struct HealthGauge: View {
         .accessibilityHidden(true)
     }
 
-    private func tick(at progress: Double, capped: Bool) -> some View {
-        let angle = Angle.degrees(90 + 360 * (0.12 + 0.76 * progress))
+    private func tick(at progress: Double, capped: Bool, side: CGFloat) -> some View {
+        // The arc starts at trim 0.12 and is rotated 90 degrees, so a tick
+        // at progress 0 sits on the lower-left end of the gauge.
+        let degrees = 90 + 360 * (0.12 + 0.76 * progress)
+        let radius = side / 2 - 1
         return Capsule()
-            .fill(capped ? Theme.amber : Theme.inkSecondary)
-            .frame(width: capped ? 3 : 2, height: capped ? 12 : 8)
-            .offset(y: -52)
-            .rotationEffect(angle)
+            .fill(capped ? Theme.amber : Theme.ink)
+            .frame(width: capped ? 3 : 2.5, height: capped ? 11 : 8)
+            .offset(y: -radius)
+            .rotationEffect(.degrees(degrees))
+            .frame(width: side, height: side)
     }
 }
 
@@ -613,12 +628,14 @@ struct LoanStateView: View {
     var privacyHidden: Bool = false
     var initialDrop: Double = 0
     var wstethRewards: WstETHRewardSnapshot? = nil
+    var screenshotCompact: Bool = false
 
     var body: some View {
         switch report.state {
         case .hasDebt, .unknown:
             LoanHealthCard(report: report, privacyHidden: privacyHidden,
-                           initialDrop: initialDrop, wstethRewards: wstethRewards)
+                           initialDrop: initialDrop, wstethRewards: wstethRewards,
+                           screenshotCompact: screenshotCompact)
         case .supplyOnly(let usd):
             LoanSupplyRow(name: report.name, suppliedUSD: usd, privacyHidden: privacyHidden)
         case .hidden:
