@@ -84,14 +84,78 @@ enum MarketPnLMath {
         netDeposits: Decimal
     ) -> MarketPnL {
         let amount = currentNetWorth - startNetWorth - netDeposits
-        let fraction: Decimal? = startNetWorth != 0 ? amount / startNetWorth : nil
         return MarketPnL(
             amountUSD: amount,
-            fraction: fraction,
+            fraction: displayFraction(amount: amount, startNetWorth: startNetWorth, currentNetWorth: currentNetWorth),
             startNetWorthUSD: startNetWorth,
             currentNetWorthUSD: currentNetWorth,
             netDepositsUSD: netDeposits
         )
+    }
+
+    /// Percent to show beside the dollar move. Nil when the baseline is tiny
+    /// or the move is large enough to be a bad snapshot or a migration, not
+    /// a market day. The dollar amount can still be shown.
+    static func displayFraction(
+        amount: Decimal,
+        startNetWorth: Decimal,
+        currentNetWorth: Decimal
+    ) -> Decimal? {
+        guard startNetWorth > 0 else { return nil }
+        let floor = max(Decimal(50), abs(currentNetWorth) * Decimal(string: "0.05")!)
+        if startNetWorth < floor { return nil }
+        let fraction = amount / startNetWorth
+        // A one-day or one-week crypto book can move, but a double or a wipe
+        // against a baseline that does not match today's book is an artifact.
+        if abs(fraction) >= 1 { return nil }
+        return fraction
+    }
+
+    /// One lending balance used to turn a refresh rewrite into a transfer.
+    struct LendingBalance: Equatable, Sendable {
+        var account: String
+        var assetID: String
+        /// Signed quantity. Debt is negative, matching the ledger.
+        var qty: Decimal
+        var isLiability: Bool
+    }
+
+    /// Quantity changes on imported loan accounts. A V3 account closing and a
+    /// V4 account opening are transfers of the same loan, not a gain or a loss.
+    /// The reconciler rewrites rows in place and keeps the original timestamp,
+    /// so these deltas have to be booked separately or PnL never sees them.
+    static func lendingTransferFlows(
+        before: [LendingBalance],
+        after: [LendingBalance],
+        at date: Date,
+        prices: [String: Decimal]
+    ) -> [PnLFlow] {
+        func key(_ row: LendingBalance) -> String {
+            "\(row.account)\u{1}\(row.assetID)\u{1}\(row.isLiability)"
+        }
+        var start: [String: LendingBalance] = [:]
+        for row in before { start[key(row)] = row }
+        var end: [String: LendingBalance] = [:]
+        for row in after { end[key(row)] = row }
+        let keys = Set(start.keys).union(end.keys)
+        var flows: [PnLFlow] = []
+        for key in keys.sorted() {
+            let old = start[key]
+            let new = end[key]
+            let sample = new ?? old
+            guard let sample else { continue }
+            let delta = (new?.qty ?? 0) - (old?.qty ?? 0)
+            guard delta != 0 else { continue }
+            let price = prices[sample.assetID] ?? prices[sample.assetID.uppercased()]
+            flows.append(PnLFlow(
+                timestamp: date,
+                assetID: sample.assetID,
+                qtyDelta: delta,
+                isLiability: sample.isLiability,
+                unitPriceUSD: price
+            ))
+        }
+        return flows
     }
 
     /// Today: since local midnight. Needs a real pre-midnight baseline.

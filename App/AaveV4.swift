@@ -89,6 +89,9 @@ enum AaveV4 {
 
         let health: Decimal? = debtRay > 0 && healthWad > 0 && !account[2].allSatisfy({ $0 == "f" })
             ? healthWad / Lending.pow10(18) : nil
+        // Word 0 is the user risk premium in BPS. Effective borrow rate is
+        // the hub drawn rate times (1 + premium).
+        let riskPremiumBPS = Lending.uint(account[0])
 
         guard let countWords = await Lending.ethCall(rpc: rpc, to: spoke.address, data: "0x99806546"),
               let countWord = countWords.first else { return (false, nil) }
@@ -116,7 +119,8 @@ enum AaveV4 {
                 for reserveId in batch {
                     group.addTask {
                         await readReserve(reserveId: reserveId, spoke: spoke.address, oracle: oracle,
-                                          oracleDecimals: oracleDecimals, rpc: rpc, user: user, chain: chain)
+                                          oracleDecimals: oracleDecimals, rpc: rpc, user: user, chain: chain,
+                                          riskPremiumBPS: riskPremiumBPS)
                     }
                 }
                 for await row in group {
@@ -159,7 +163,7 @@ enum AaveV4 {
 
     private static func readReserve(
         reserveId: Int, spoke: String, oracle: String, oracleDecimals: Int,
-        rpc: String, user: String, chain: WalletChain
+        rpc: String, user: String, chain: WalletChain, riskPremiumBPS: Decimal
     ) async -> ReserveRead? {
         let idWord = uintWord(reserveId)
         let userWord = Lending.addressWord(user)
@@ -200,19 +204,57 @@ enum AaveV4 {
         let scale = Lending.pow10(decimals)
         let px: Decimal? = priceWords.flatMap { $0.isEmpty ? nil : Lending.uint($0[0]) / Lending.pow10(oracleDecimals) }
         let price = (px ?? 0) > 0 ? px : nil
+        let hub = Lending.address(fromWord: reserveWords[1])
+        let assetId = Lending.int(Lending.uint(reserveWords[2]))
+        let rates = await hubRates(rpc: rpc, hub: hub, assetId: assetId, riskPremiumBPS: riskPremiumBPS)
 
         var out = ReserveRead()
         if supplied > 0 {
             out.collateral = Lending.Leg(
                 symbol: symbol, amount: supplied / scale, underlying: underlying.lowercased(),
-                unitPriceUSD: price, liquidationThreshold: threshold, usedAsCollateral: collateralOn)
+                unitPriceUSD: price, liquidationThreshold: threshold, usedAsCollateral: collateralOn,
+                supplyAPY: rates.supply)
         }
         if owed > 0 {
             out.debt = Lending.Leg(
                 symbol: symbol, amount: owed / scale, underlying: underlying.lowercased(),
-                unitPriceUSD: price)
+                unitPriceUSD: price, borrowAPY: rates.borrow, baseBorrowAPY: rates.base)
         }
         return out
+    }
+
+    /// Hub drawn rate, supply rate, and the user's effective borrow rate.
+    /// `getAsset` words: 0 liquidity, 4 swept, 6 drawnShares, 8 liquidityFee,
+    /// 9 drawnIndex, 10 drawnRate. Rates are ray.
+    private static func hubRates(
+        rpc: String, hub: String, assetId: Int, riskPremiumBPS: Decimal
+    ) async -> (supply: Decimal?, borrow: Decimal?, base: Decimal?) {
+        guard !Lending.isZero(hub), assetId >= 0 else { return (nil, nil, nil) }
+        let idWord = uintWord(assetId)
+        async let rateW = Lending.ethCall(rpc: rpc, to: hub, data: Lending.callData("8accc4a3", idWord))
+        async let assetW = Lending.ethCall(rpc: rpc, to: hub, data: Lending.callData("eac8f5b8", idWord))
+        let (rateWords, assetWords) = await (rateW, assetW)
+        let ray = LoanRateMath.ray
+        let base: Decimal? = rateWords.flatMap { $0.first }.map { Lending.uint($0) / ray }
+            ?? assetWords.flatMap { $0.count > 10 ? Lending.uint($0[10]) / ray : nil }
+        guard let base else { return (nil, nil, nil) }
+        let effectiveAPR = LoanRateMath.effectiveBorrowAPY(base: base, riskPremiumBPS: riskPremiumBPS)
+        let borrow = LoanRateMath.apy(fromAPR: effectiveAPR)
+        let baseAPY = LoanRateMath.apy(fromAPR: base)
+        var supply: Decimal?
+        if let assetWords, assetWords.count > 10 {
+            let liquidity = Lending.uint(assetWords[0])
+            let swept = Lending.uint(assetWords[4])
+            let drawnShares = Lending.uint(assetWords[6])
+            let drawnIndex = Lending.uint(assetWords[9])
+            let fee = Lending.uint(assetWords[8])
+            let drawn = drawnShares * drawnIndex / ray
+            if let util = LoanRateMath.utilization(liquidity: liquidity, drawn: drawn, swept: swept) {
+                let supplyAPR = LoanRateMath.supplyAPY(drawnRate: base, utilization: util, liquidityFeeBPS: fee)
+                supply = LoanRateMath.apy(fromAPR: supplyAPR)
+            }
+        }
+        return (supply, borrow, baseAPY)
     }
 
     static func uintWord(_ value: Int, width: Int = 64) -> String {

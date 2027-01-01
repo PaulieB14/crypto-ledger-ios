@@ -20,17 +20,37 @@ struct HealthLeg: Codable, Hashable, Sendable {
     /// Such a supply still belongs to the user but does not protect the loan.
     var usedAsCollateral: Bool = true
 
+    /// Supply APY as a fraction (0.013 for 1.3%). Collateral only.
+    var supplyAPY: Decimal? = nil
+    /// Borrow APY as a fraction. For Aave V4 this is the user's effective
+    /// rate, base drawn rate times one plus the risk premium.
+    var borrowAPY: Decimal? = nil
+    /// Base borrow APY before the V4 risk premium. Nil when it matches
+    /// `borrowAPY` or the protocol has no separate base rate.
+    var baseBorrowAPY: Decimal? = nil
+
     init(symbol: String, amount: Decimal, priceUSD: Decimal?,
-         liquidationThreshold: Decimal? = nil, usedAsCollateral: Bool = true) {
+         liquidationThreshold: Decimal? = nil, usedAsCollateral: Bool = true,
+         supplyAPY: Decimal? = nil, borrowAPY: Decimal? = nil, baseBorrowAPY: Decimal? = nil) {
         self.symbol = symbol
         self.amount = amount
         self.priceUSD = priceUSD
         self.liquidationThreshold = liquidationThreshold
         self.usedAsCollateral = usedAsCollateral
+        self.supplyAPY = supplyAPY
+        self.borrowAPY = borrowAPY
+        self.baseBorrowAPY = baseBorrowAPY
     }
 }
 
 /// Color band for a health factor.
+///
+/// Thresholds, used by the gauge, the label, and the alerts:
+/// - safe: health factor above 2.0, green, "Comfortable"
+/// - caution: 1.5 up to and including 2.0, amber, "Watch"
+/// - danger: below 1.5, red, "At risk"
+///
+/// A health factor of 1.92 is Watch, not an emergency. Liquidation is at 1.0.
 enum HealthBand: String, Codable, Sendable {
     case safe      // above 2
     case caution   // 1.5 to 2
@@ -42,6 +62,17 @@ enum HealthBand: String, Codable, Sendable {
         if hf > 2 { self = .safe }
         else if hf >= Decimal(string: "1.5")! { self = .caution }
         else { self = .danger }
+    }
+
+    /// Short status next to the health factor. Kept in this file so the
+    /// card, the tests, and the docs name the same bands.
+    var statusLabel: String {
+        switch self {
+        case .safe: "Comfortable"
+        case .caution: "Watch"
+        case .danger: "At risk"
+        case .unknown: "Unknown"
+        }
     }
 }
 
@@ -259,6 +290,14 @@ enum LoanHealthText {
         return "\(Int(pct.rounded()))%"
     }
 
+    /// Headline when every collateral price can fall together.
+    /// "Liquidation if all collateral falls 48%".
+    static func combinedLiquidationLine(_ buffer: Decimal?) -> String {
+        guard let buffer else { return "Liquidation drop unknown" }
+        if buffer <= 0 { return "At liquidation at today's prices" }
+        return "Liquidation if all collateral falls \(percent(buffer))"
+    }
+
     /// "ETH liquidates at $1,840 (42% below now)".
     static func liquidationLine(
         symbol: String,
@@ -343,6 +382,150 @@ enum LoanHealthText {
         guard let fraction else { return "Buffer unknown" }
         if fraction <= 0 { return "At liquidation" }
         return "\(percent(fraction)) buffer"
+    }
+
+    /// "4.26%" from a fraction. Rates stay visible in Privacy Mode.
+    static func ratePercent(_ fraction: Decimal) -> String {
+        let pct = NSDecimalNumber(decimal: fraction * 100).doubleValue
+        let digits = abs(pct) >= 10 ? 1 : 2
+        return pct.formatted(.number.precision(.fractionLength(digits)).locale(Locale(identifier: "en_US_POSIX"))) + "%"
+    }
+
+    static func signedRatePercent(_ fraction: Decimal) -> String {
+        let sign = fraction > 0 ? "+" : ""
+        return sign + ratePercent(fraction)
+    }
+}
+
+/// Borrow, supply, and net carry for one loan.
+///
+/// Rates are fractions (0.0426 = 4.26%). Dollar figures are annual.
+/// Aave's V4 `netApy` is the supply yield minus the borrow cost, divided by
+/// net equity (collateral minus debt). Net carry adds wstETH staking yield
+/// on top of that same cash flow, still divided by collateral, so a loan
+/// can be checked against whether the collateral pays for the debt.
+struct LoanRateSummary: Equatable, Sendable {
+    var borrowAPY: Decimal?
+    var supplyAPY: Decimal?
+    /// Supply yield plus wstETH staking, as a fraction of collateral.
+    var earnAPY: Decimal?
+    /// Aave-style net APY on equity, without staking.
+    var netAPY: Decimal?
+    /// Staking plus supply versus borrow, as a fraction of collateral.
+    var netCarryAPY: Decimal?
+    var annualDebtCostUSD: Decimal?
+    var annualSupplyYieldUSD: Decimal?
+    var annualStakingYieldUSD: Decimal?
+    var includesStaking: Bool
+}
+
+enum LoanRateMath {
+    static let ray = Decimal(string: "1000000000000000000000000000")!
+
+    /// Ray (1e27) rate to a fraction.
+    static func fractionFromRay(_ rayRate: Decimal) -> Decimal {
+        rayRate / ray
+    }
+
+    /// Aave quotes the ray rate as an APR. The figure people see is the
+    /// compounded APY: (1 + apr / secondsPerYear) ^ secondsPerYear - 1.
+    static func apy(fromAPR apr: Decimal) -> Decimal {
+        guard apr > 0 else { return 0 }
+        let seconds = 31_536_000.0
+        let rate = (apr as NSDecimalNumber).doubleValue
+        let compounded = pow(1 + rate / seconds, seconds) - 1
+        return Decimal(compounded)
+    }
+
+    /// V4 effective borrow rate: base drawn rate times (1 + risk premium).
+    /// `riskPremiumBPS` is the spoke's `getUserAccountData` word, in BPS.
+    static func effectiveBorrowAPY(base: Decimal, riskPremiumBPS: Decimal) -> Decimal {
+        base * (1 + riskPremiumBPS / 10_000)
+    }
+
+    /// Hub supply rate from drawn rate, utilization, and the liquidity fee.
+    static func supplyAPY(drawnRate: Decimal, utilization: Decimal, liquidityFeeBPS: Decimal) -> Decimal {
+        let fee = min(max(liquidityFeeBPS / 10_000, 0), 1)
+        let util = min(max(utilization, 0), 1)
+        return drawnRate * util * (1 - fee)
+    }
+
+    static func utilization(liquidity: Decimal, drawn: Decimal, swept: Decimal) -> Decimal? {
+        let total = liquidity + drawn + swept
+        guard total > 0 else { return nil }
+        return drawn / total
+    }
+
+    static func usd(_ leg: HealthLeg) -> Decimal? {
+        guard let price = leg.priceUSD, price > 0, leg.amount > 0 else { return nil }
+        return leg.amount * price
+    }
+
+    static func summary(
+        collateral: [HealthLeg],
+        debt: [HealthLeg],
+        stakingAPR: Decimal? = nil,
+        stakingSymbol: String = "wstETH"
+    ) -> LoanRateSummary? {
+        var supplyYield: Decimal = 0
+        var collateralUSD: Decimal = 0
+        var supplyCovered = false
+        var stakingUSD: Decimal = 0
+        for leg in collateral where leg.amount > 0 && leg.usedAsCollateral {
+            guard let value = usd(leg) else { continue }
+            collateralUSD += value
+            if leg.symbol.caseInsensitiveCompare(stakingSymbol) == .orderedSame {
+                stakingUSD += value
+            }
+            if let apy = leg.supplyAPY {
+                supplyYield += value * apy
+                supplyCovered = true
+            }
+        }
+
+        var borrowCost: Decimal = 0
+        var debtUSD: Decimal = 0
+        var borrowCovered = false
+        for leg in debt where leg.amount > 0 {
+            guard let value = usd(leg) else { continue }
+            debtUSD += value
+            if let apy = leg.borrowAPY {
+                borrowCost += value * apy
+                borrowCovered = true
+            }
+        }
+
+        guard collateralUSD > 0 || debtUSD > 0 else { return nil }
+        let supplyAPY = supplyCovered && collateralUSD > 0 ? supplyYield / collateralUSD : nil
+        let borrowAPY = borrowCovered && debtUSD > 0 ? borrowCost / debtUSD : nil
+
+        var stakingYield: Decimal = 0
+        var includesStaking = false
+        if let stakingAPR, stakingAPR > 0, stakingUSD > 0 {
+            stakingYield = stakingUSD * stakingAPR
+            includesStaking = true
+        }
+        let earnYield = (supplyCovered ? supplyYield : 0) + stakingYield
+        let earnAPY: Decimal? = (supplyCovered || includesStaking) && collateralUSD > 0
+            ? earnYield / collateralUSD : nil
+
+        let equity = collateralUSD - debtUSD
+        let netAPY: Decimal? = supplyCovered && borrowCovered && equity > 0
+            ? (supplyYield - borrowCost) / equity : nil
+        let netCarry: Decimal? = (supplyCovered || includesStaking) && borrowCovered && collateralUSD > 0
+            ? (earnYield - borrowCost) / collateralUSD : nil
+
+        return LoanRateSummary(
+            borrowAPY: borrowAPY,
+            supplyAPY: supplyAPY,
+            earnAPY: earnAPY,
+            netAPY: netAPY,
+            netCarryAPY: includesStaking ? netCarry : netAPY,
+            annualDebtCostUSD: borrowCovered ? borrowCost : nil,
+            annualSupplyYieldUSD: supplyCovered ? supplyYield : nil,
+            annualStakingYieldUSD: includesStaking ? stakingYield : nil,
+            includesStaking: includesStaking
+        )
     }
 }
 
@@ -603,6 +786,12 @@ struct LoanHealthReport: Identifiable, Hashable, Sendable {
     func liquidationBuffer() -> Decimal? {
         guard case let .read(_, collateral, debt, _, _) = status, let k = calibration else { return nil }
         return LoanMath.liquidationBuffer(collateral: collateral, debt: debt, calibration: k)
+    }
+
+    /// Borrow and supply rates carried on the legs. Nil when no leg has a rate.
+    func rateSummary(stakingAPR: Decimal? = nil) -> LoanRateSummary? {
+        guard case let .read(_, collateral, debt, _, _) = status else { return nil }
+        return LoanRateMath.summary(collateral: collateral, debt: debt, stakingAPR: stakingAPR)
     }
 
     /// The widget's view of this loan. Nil for supply-only and hidden

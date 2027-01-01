@@ -145,18 +145,22 @@ enum DemoSeed {
     static func loanReports() -> [LoanHealthReport] {
         guard showsLoan else { return [] }
         let collateral = [
-            HealthLeg(symbol: "ETH", amount: 2, priceUSD: spots["ETH"], liquidationThreshold: dec("0.825")),
+            HealthLeg(symbol: "ETH", amount: 2, priceUSD: spots["ETH"], liquidationThreshold: dec("0.825"),
+                      supplyAPY: dec("0.018")),
         ]
         let debt = [
-            HealthLeg(symbol: "USDC", amount: 1800, priceUSD: 1),
+            HealthLeg(symbol: "USDC", amount: 1800, priceUSD: 1, borrowAPY: dec("0.041"), baseBorrowAPY: dec("0.041")),
         ]
         let reported = LoanMath.healthFactor(collateral: collateral, debt: debt) ?? dec("2.93")
         let v4Collateral = [
-            HealthLeg(symbol: "wstETH", amount: 10, priceUSD: spots["wstETH"], liquidationThreshold: dec("0.82")),
-            HealthLeg(symbol: "cbBTC", amount: dec("0.4"), priceUSD: spots["cbBTC"], liquidationThreshold: dec("0.85")),
+            HealthLeg(symbol: "wstETH", amount: 10, priceUSD: spots["wstETH"], liquidationThreshold: dec("0.82"),
+                      supplyAPY: dec("0.001")),
+            HealthLeg(symbol: "cbBTC", amount: dec("0.4"), priceUSD: spots["cbBTC"], liquidationThreshold: dec("0.85"),
+                      supplyAPY: dec("0.002")),
         ]
         let v4Debt = [
-            HealthLeg(symbol: "USDT", amount: 12000, priceUSD: 1),
+            HealthLeg(symbol: "USDT", amount: 12000, priceUSD: 1,
+                      borrowAPY: dec("0.0426"), baseBorrowAPY: dec("0.0417")),
         ]
         let v4Reported = LoanMath.healthFactor(collateral: v4Collateral, debt: v4Debt) ?? dec("1.92")
         // Loan and what-if frames lead with the V4 card the redesign is for.

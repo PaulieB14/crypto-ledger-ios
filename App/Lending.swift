@@ -4,7 +4,7 @@ import LedgerCore
 import FoundationNetworking
 #endif
 
-/// Crypto-backed loans — collateral you still own, and the debt against it.
+/// Crypto-backed loans , collateral you still own, and the debt against it.
 ///
 /// WalletImporter reads ERC-20 balances. On Aave that is the wrong shape: the
 /// aToken is a receipt for collateral, and the variable-debt token is a
@@ -12,8 +12,8 @@ import FoundationNetworking
 /// holding misstates net worth, and adding both the receipt and the underlying
 /// counts the collateral twice.
 ///
-/// This is the same idea as StakeWise in Staking.swift — a position the token
-/// list cannot see — with one difference. A vault deposit is a holding of the
+/// This is the same idea as StakeWise in Staking.swift , a position the token
+/// list cannot see , with one difference. A vault deposit is a holding of the
 /// underlying. A loan is not. Collateral is recorded as the underlying you
 /// supplied (the receipt token is left out of the wallet list). Debt is a
 /// liability, not a deposit and not a sale.
@@ -39,6 +39,12 @@ enum Lending {
         var liquidationThreshold: Decimal? = nil
         /// False when the user switched "use as collateral" off for this supply.
         var usedAsCollateral: Bool = true
+        /// Supply APY as a fraction. Nil when the rate was not read.
+        var supplyAPY: Decimal? = nil
+        /// Borrow APY as a fraction. V4 includes the user's risk premium.
+        var borrowAPY: Decimal? = nil
+        /// Base borrow APY before a V4 risk premium, when it differs.
+        var baseBorrowAPY: Decimal? = nil
     }
 
     /// Where a position's numbers came from.
@@ -139,7 +145,7 @@ enum Lending {
     }
 
     /// Every protocol on `chains`, or only the `protocol:chain` pairs in
-    /// `only` when given — a launch refresh asks just the markets a wallet
+    /// `only` when given , a launch refresh asks just the markets a wallet
     /// already has loans on.
     static func scan(address: String, chains: [WalletChain], only: Set<String>? = nil) async -> Scan {
         let addr = address.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -336,15 +342,18 @@ enum Lending {
             let scale = pow10(decimals)
             let px: Decimal? = priceW.flatMap { $0.isEmpty ? nil : uint($0[0]) / pow10(8) }
             let price = (px ?? 0) > 0 ? px : nil
+            let rates = await reserveRates(rpc: market.rpc, pool: market.pool, asset: leg.asset)
             if leg.supplied > 0 {
                 collateral.append(Leg(symbol: symbol, amount: leg.supplied / scale,
                                        underlying: leg.asset.lowercased(), unitPriceUSD: price,
                                        liquidationThreshold: (threshold ?? 0) > 0 ? threshold : nil,
-                                       usedAsCollateral: leg.collateralOn))
+                                       usedAsCollateral: leg.collateralOn,
+                                       supplyAPY: rates.supply))
             }
             if leg.debt > 0 {
                 debt.append(Leg(symbol: symbol, amount: leg.debt / scale,
-                                 underlying: leg.asset.lowercased(), unitPriceUSD: price))
+                                 underlying: leg.asset.lowercased(), unitPriceUSD: price,
+                                 borrowAPY: rates.borrow, baseBorrowAPY: rates.borrow))
             }
         }
 
@@ -399,6 +408,17 @@ enum Lending {
         return isZero(a) ? nil : a
     }
 
+    /// V3 and Spark `getReserveData(address)`. Word 2 is the supply rate and
+    /// word 4 is the variable borrow rate, both in ray (1e27).
+    static func reserveRates(rpc: String, pool: String, asset: String) async -> (supply: Decimal?, borrow: Decimal?) {
+        guard let words = await ethCall(rpc: rpc, to: pool, data: callData("35ea6a75", addressWord(asset))),
+              words.count > 4 else { return (nil, nil) }
+        let ray = LoanRateMath.ray
+        let supply = LoanRateMath.apy(fromAPR: uint(words[2]) / ray)
+        let borrow = LoanRateMath.apy(fromAPR: uint(words[4]) / ray)
+        return (supply, borrow)
+    }
+
     static func reservesList(rpc: String, pool: String) async -> [String]? {
         guard let w = await ethCall(rpc: rpc, to: pool, data: "0xd1946dbc"),
               let first = w.first else { return nil }
@@ -410,7 +430,7 @@ enum Lending {
     }
 
     /// Hex words of an eth_call result, without the 0x. Nil if the node did
-    /// not answer — which the caller must not confuse with a zero balance.
+    /// not answer , which the caller must not confuse with a zero balance.
     static func ethCall(rpc: String, to: String, data: String) async -> [String]? {
         // Public RPCs shed load under a burst (an import scans every market at
         // once). One dropped call used to read as "no position". Retry twice.

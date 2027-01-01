@@ -11,14 +11,7 @@ extension HealthBand {
         }
     }
 
-    var label: String {
-        switch self {
-        case .safe: "Comfortable"
-        case .caution: "Getting close"
-        case .danger: "At risk"
-        case .unknown: "Unknown"
-        }
-    }
+    var label: String { statusLabel }
 }
 
 /// Health factor, liquidation prices and what-if tools for one Aave or Spark loan.
@@ -33,11 +26,16 @@ struct LoanHealthCard: View {
     @State private var drop: Double = 0
     /// Target health factor for repay, add collateral, and withdraw.
     @State private var targetHF: Double = 2.0
+    @State private var ratesExpanded = false
+    @State private var liquidationExpanded = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             header
             gaugeBlock
+            if report.state == .hasDebt {
+                rateStrip
+            }
             switch report.state {
             case .hasDebt:
                 usageBar
@@ -233,28 +231,165 @@ struct LoanHealthCard: View {
             .accessibilityLabel(privacyHidden ? "wstETH rewards hidden" : snap.line())
     }
 
-    private var liquidationRows: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("LIQUIDATION").font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
-            ForEach(Array(report.liquidationPrices.enumerated()), id: \.offset) { _, item in
-                let line = LoanHealthText.liquidationLine(
-                    symbol: item.symbol, item.value, privacyHidden: privacyHidden)
-                HStack(alignment: .top, spacing: 8) {
-                    Circle()
-                        .fill(report.band.color)
-                        .frame(width: 7, height: 7)
-                        .padding(.top, 6)
-                    Text(line)
+    private var rateSummary: LoanRateSummary? {
+        let apr = wstethRewards.map { $0.aprPercent / 100 }
+        return report.rateSummary(stakingAPR: apr)
+    }
+
+    private var rateStrip: some View {
+        let summary = rateSummary
+        return VStack(alignment: .leading, spacing: 8) {
+            Button {
+                ratesExpanded.toggle()
+            } label: {
+                HStack(spacing: 8) {
+                    rateChip("Borrow", summary?.borrowAPY)
+                    rateChip("Earn", summary?.earnAPY ?? summary?.supplyAPY)
+                    rateChip("Net", summary?.netCarryAPY ?? summary?.netAPY, signed: true)
+                    Spacer(minLength: 0)
+                    Image(systemName: ratesExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.inkSecondary)
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(rateAccessibility(summary))
+            if ratesExpanded, let summary {
+                rateDetails(summary)
+            }
+        }
+    }
+
+    private func rateChip(_ title: String, _ rate: Decimal?, signed: Bool = false) -> some View {
+        let text: String
+        if let rate {
+            text = signed ? LoanHealthText.signedRatePercent(rate) : LoanHealthText.ratePercent(rate)
+        } else {
+            text = "n/a"
+        }
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(title.uppercased())
+                .font(.rubric(9))
+                .tracking(0.4)
+                .foregroundStyle(Theme.inkSecondary)
+            Text(text)
+                .font(.figure(13, .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Theme.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Theme.paper.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func rateAccessibility(_ summary: LoanRateSummary?) -> String {
+        guard let summary else { return "Loan rates unavailable" }
+        let borrow = summary.borrowAPY.map(LoanHealthText.ratePercent) ?? "unknown"
+        let earn = (summary.earnAPY ?? summary.supplyAPY).map(LoanHealthText.ratePercent) ?? "unknown"
+        let net = (summary.netCarryAPY ?? summary.netAPY).map(LoanHealthText.signedRatePercent) ?? "unknown"
+        return "Borrow \(borrow), earn \(earn), net \(net)"
+    }
+
+    private func rateDetails(_ summary: LoanRateSummary) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(debtLegs.enumerated()), id: \.offset) { _, leg in
+                if let apy = leg.borrowAPY {
+                    Text(debtRateLine(leg, apy: apy))
                         .font(.subheadline)
                         .foregroundStyle(Theme.ink)
-                        .blur(radius: privacyHidden && liquidationHasPrice(item.value) ? 6 : 0)
                 }
-                .accessibilityLabel(privacyHidden && liquidationHasPrice(item.value)
-                    ? "Liquidation price hidden" : line)
             }
-            Text("Each price assumes the other assets stay where they are.")
-                .font(.caption2)
-                .foregroundStyle(Theme.inkSecondary)
+            ForEach(Array(collateralLegs.enumerated()), id: \.offset) { _, leg in
+                if let apy = leg.supplyAPY {
+                    Text("\(leg.symbol) supply \(LoanHealthText.ratePercent(apy))")
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.ink)
+                }
+            }
+            if summary.includesStaking, let staking = wstethRewards {
+                Text("wstETH staking \(LoanHealthText.ratePercent(staking.aprPercent / 100))")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.ink)
+            }
+            if let cost = summary.annualDebtCostUSD {
+                Text(privacyHidden
+                     ? "Yearly debt cost hidden"
+                     : "Yearly debt cost about \(LoanHealthText.dollars(cost))")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.ink)
+                    .blur(radius: privacyHidden ? 6 : 0)
+            }
+            if summary.includesStaking {
+                Text("Net carry adds wstETH staking to supply yield, then subtracts borrow cost.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.inkSecondary)
+            } else if let net = summary.netAPY {
+                Text("Net APY \(LoanHealthText.signedRatePercent(net)) on equity, supply yield minus borrow cost.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+        }
+    }
+
+    private func debtRateLine(_ leg: HealthLeg, apy: Decimal) -> String {
+        let rate = LoanHealthText.ratePercent(apy)
+        var line = "\(leg.symbol) \(rate) APY"
+        if let base = leg.baseBorrowAPY, abs(base - apy) > Decimal(string: "0.00005")! {
+            line += ", base \(LoanHealthText.ratePercent(base))"
+        }
+        if let value = leg.priceUSD.map({ $0 * leg.amount }) {
+            let yearly = value * apy
+            if privacyHidden {
+                line += ", yearly cost hidden"
+            } else {
+                line += ", about \(LoanHealthText.dollars(yearly)) a year"
+            }
+        }
+        return line
+    }
+
+    private var liquidationRows: some View {
+        let headline = LoanHealthText.combinedLiquidationLine(report.liquidationBuffer())
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("LIQUIDATION").font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
+            Text(headline)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+            Button {
+                liquidationExpanded.toggle()
+            } label: {
+                HStack {
+                    Text(liquidationExpanded ? "Hide per-asset prices" : "Per-asset prices")
+                        .font(.caption.weight(.semibold))
+                    Image(systemName: liquidationExpanded ? "chevron.up" : "chevron.down")
+                        .font(.caption2.weight(.semibold))
+                }
+                .foregroundStyle(Theme.amber)
+            }
+            .buttonStyle(.plain)
+            if liquidationExpanded {
+                ForEach(Array(report.liquidationPrices.enumerated()), id: \.offset) { _, item in
+                    let line = LoanHealthText.liquidationLine(
+                        symbol: item.symbol, item.value, privacyHidden: privacyHidden)
+                    HStack(alignment: .top, spacing: 8) {
+                        Circle()
+                            .fill(report.band.color)
+                            .frame(width: 7, height: 7)
+                            .padding(.top, 6)
+                        Text(line)
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.ink)
+                            .blur(radius: privacyHidden && liquidationHasPrice(item.value) ? 6 : 0)
+                    }
+                    .accessibilityLabel(privacyHidden && liquidationHasPrice(item.value)
+                        ? "Liquidation price hidden" : line)
+                }
+                Text("Each per-asset price assumes the other collateral stays where it is. When either asset alone nearly covers the debt, those prices sit far below today's price. The headline is the drop that liquidates the loan if every collateral price falls together.")
+                    .font(.caption2)
+                    .foregroundStyle(Theme.inkSecondary)
+            }
         }
     }
 

@@ -120,6 +120,26 @@ Argus already has keyless RPC for Ethereum and Base, which is where V4 is
 read. Avalanche, Arc, and Tempo are on the V4 API but are outside the
 wallet chains this app scans.
 
+## Rates
+
+On chain, the hub `getAssetDrawnRate(assetId)` is the base borrow rate in ray.
+The user's effective borrow rate is that base times `(1 + riskPremium)`, and
+`getUserAccountData` word 0 is the risk premium in BPS. Supply APY is the
+drawn rate times utilization times `(1 - liquidityFee)`. Utilization uses
+hub `getAsset`: liquidity, swept, drawn shares, and the drawn index. The ray
+figure is an APR. The card shows the compounded APY, which is what Aave's
+API reports. For the test wallet on 2027-01-01 the USDT base APR was about
+4.17 percent and the APY about 4.26 percent, with a zero risk premium.
+
+When the chain read fails, the public V4 API `userPositions` fields
+`netSupplyApy`, `netBorrowApy`, and `riskPremium` fill the same card. The
+card keeps the existing notice that the figures came from Aave's public API.
+
+Health bands: above 2.0 Comfortable, 1.5 through 2.0 Watch, below 1.5 At risk.
+Liquidation is at 1.0. The card headline is the uniform collateral drop that
+reaches liquidation. Per-asset prices stay behind a disclosure, because one
+asset can fall a long way while the other collateral still covers the debt.
+
 ## Labels
 
 V4 loans are labeled `Aave V4, Main` (spoke name). The ledger key is

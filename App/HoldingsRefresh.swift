@@ -68,6 +68,8 @@ enum HoldingsRefresh {
     struct Result: Sendable {
         var entries: [LedgerEntry]
         var changed: [(account: String, from: Decimal, to: Decimal)] = []
+        /// False when a tracked source failed or answered only in part.
+        var complete: Bool = true
         var isEmpty: Bool { changed.isEmpty }
     }
 
@@ -82,13 +84,17 @@ enum HoldingsRefresh {
         guard !addresses.isEmpty else { return Result(entries: entries) }
 
         var live: [String: StakingPosition] = [:]   // accountID -> position
+        var complete = true
         for address in addresses {
             // nil means unreachable. Treating that as "you hold nothing" would
             // zero out real positions on a flaky connection, so it is skipped.
-            guard let positions = await Staking.positions(address: address) else { continue }
+            guard let positions = await Staking.positions(address: address) else {
+                complete = false
+                continue
+            }
             for p in positions { live["\(p.protocolName) \(p.vaultName)"] = p }
         }
-        guard !live.isEmpty else { return Result(entries: entries) }
+        guard !live.isEmpty else { return Result(entries: entries, complete: complete) }
 
         var out = entries
         var changed: [(String, Decimal, Decimal)] = []
@@ -133,7 +139,8 @@ enum HoldingsRefresh {
         }
 
         return Result(entries: out.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) },
-                      changed: changed.map { (account: $0.0, from: $0.1, to: $0.2) })
+                      changed: changed.map { (account: $0.0, from: $0.1, to: $0.2) },
+                      complete: complete)
     }
 }
 
@@ -168,9 +175,11 @@ extension HoldingsRefresh {
         var live: [String: [String: Decimal]] = [:]   // account -> symbol -> qty
         var contracts: [String: (chain: String, contract: String)] = [:]
         var reachedAny = false
+        var complete = true
         for address in addresses {
             let account = walletAccount(for: address)
             let scan = await WalletImporter.fetch(address: address, chains: Array(WalletChain.allCases))
+            if !scan.reachedEveryChain { complete = false }
             guard scan.reachedAnyChain else { continue }
             reachedAny = true
 
@@ -195,7 +204,7 @@ extension HoldingsRefresh {
                 }
             }
         }
-        guard reachedAny else { return Result(entries: entries) }
+        guard reachedAny else { return Result(entries: entries, complete: false) }
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: lastScanKey)
 
         var out = entries
@@ -256,7 +265,8 @@ extension HoldingsRefresh {
         }
 
         return Result(entries: out.sorted { ($0.timestamp, $0.id) < ($1.timestamp, $1.id) },
-                      changed: changed.map { (account: $0.0, from: $0.1, to: $0.2) })
+                      changed: changed.map { (account: $0.0, from: $0.1, to: $0.2) },
+                      complete: complete)
     }
 
     /// The one place a wallet account label is built.
@@ -326,6 +336,7 @@ extension HoldingsRefresh {
         var found: [Lending.Position] = []
         var health: [LoanHealthReport] = []
         var closed = Set<String>()
+        var complete = true
         let now = Date()
         for address in addresses {
             let wallet = LendingAccountKey.normalizedWallet(address)
@@ -334,8 +345,10 @@ extension HoldingsRefresh {
             let scan = await Lending.scan(address: address, chains: Array(WalletChain.allCases),
                                          only: sweep ? nil : mine)
             if sweep && !scan.answered.isEmpty { swept = true }
+            if !mine.isEmpty && mine.contains(where: { scan.failed.contains($0) }) { complete = false }
             var seen = Set<String>()
             for position in scan.positions {
+                if !position.fullyRead { complete = false }
                 seen.insert(Self.seenScope(position))
                 if accounts.contains(position.accountLabel) || accounts.contains(position.legacyAccountLabel) {
                     // Loans already in the ledger: make sure each leg is repriced by contract.
@@ -378,13 +391,13 @@ extension HoldingsRefresh {
         if swept { lastLoanSweep = Date() }
 
         guard !updates.isEmpty else {
-            return LendingRefresh(result: Result(entries: entries, changed: symbolRewrites), newLoans: found,
-                                  health: health, readAny: !addresses.isEmpty, closed: closed)
+            return LendingRefresh(result: Result(entries: entries, changed: symbolRewrites, complete: complete), newLoans: found,
+                                  health: health, readAny: !addresses.isEmpty, closed: closed, complete: complete)
         }
         let reconciled = LendingReconciler.reconcile(entries: entries, updates: updates)
         Self.recordSeenLegs(accounts: updates.map(\.accountID), entries: reconciled.entries)
-        return LendingRefresh(result: Result(entries: reconciled.entries, changed: symbolRewrites + reconciled.changed),
-                              newLoans: found, health: health, readAny: true, closed: closed)
+        return LendingRefresh(result: Result(entries: reconciled.entries, changed: symbolRewrites + reconciled.changed, complete: complete),
+                              newLoans: found, health: health, readAny: true, closed: closed, complete: complete)
     }
 
     /// What a read-only health check found.
@@ -454,6 +467,8 @@ extension HoldingsRefresh {
         var readAny: Bool = false
         /// Loans in the ledger whose market answered with nothing: repaid.
         var closed: Set<String> = []
+        /// False when a watched loan market failed or a position was only partly read.
+        var complete: Bool = true
     }
 
     // MARK: - Legs added after import
@@ -506,9 +521,13 @@ extension HoldingsRefresh {
         guard LoanProtocolSupport.supportsHealthCard(p.protocolName) else { return nil }
         let collateral = p.collateral.map {
             HealthLeg(symbol: $0.symbol, amount: $0.amount, priceUSD: $0.unitPriceUSD,
-                      liquidationThreshold: $0.liquidationThreshold, usedAsCollateral: $0.usedAsCollateral)
+                      liquidationThreshold: $0.liquidationThreshold, usedAsCollateral: $0.usedAsCollateral,
+                      supplyAPY: $0.supplyAPY, borrowAPY: $0.borrowAPY, baseBorrowAPY: $0.baseBorrowAPY)
         }
-        let debt = p.debt.map { HealthLeg(symbol: $0.symbol, amount: $0.amount, priceUSD: $0.unitPriceUSD) }
+        let debt = p.debt.map {
+            HealthLeg(symbol: $0.symbol, amount: $0.amount, priceUSD: $0.unitPriceUSD,
+                      supplyAPY: $0.supplyAPY, borrowAPY: $0.borrowAPY, baseBorrowAPY: $0.baseBorrowAPY)
+        }
         // The state (debt, supply only, hidden, unknown) is decided from these
         // facts by `LoanClassifier`, the same way for every protocol.
         let chainRead = p.source == .onchain && p.fullyRead

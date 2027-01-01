@@ -1,4 +1,4 @@
-//  NetWorthChart — the pulse line.
+//  NetWorthChart , the pulse line.
 //
 //  A calm reading-instrument chart: a hairline Ink stroke over a faint
 //  directional wash, a dotted amber reference at the period-open value, an
@@ -113,7 +113,7 @@ struct NetWorthChart: View {
         }
         .chartYScale(domain: yDomain)
         .chartYAxis {
-            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { _ in
+            AxisMarks(position: .trailing, values: .automatic(desiredCount: 3)) { value in
                 AxisGridLine().foregroundStyle(Theme.hairline)
                 if privacyHidden {
                     AxisValueLabel {
@@ -122,8 +122,13 @@ struct NetWorthChart: View {
                             .foregroundStyle(Theme.inkSecondary)
                     }
                 } else {
-                    AxisValueLabel().font(.system(size: 10, design: .monospaced))
-                        .foregroundStyle(Theme.inkSecondary)
+                    AxisValueLabel {
+                        Text(USDFormat.display(value.as(Double.self) ?? 0, compactAbove: 1_000, fractionDigits: 0...0))
+                            .font(.system(size: 10, design: .monospaced))
+                            .foregroundStyle(Theme.inkSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
                 }
             }
         }
@@ -182,7 +187,7 @@ struct NetWorthChart: View {
     /// as a graph that failed to load. A compact line reads as what it actually
     /// is: an account that is one day old. Entering a balance today tells Argus
     /// nothing about what you held last week, so there is genuinely no history to
-    /// draw yet — and inventing one would make the chart a lie.
+    /// draw yet , and inventing one would make the chart a lie.
     private var sparseNote: some View {
         HStack(spacing: 8) {
             Image(systemName: "clock.arrow.circlepath")

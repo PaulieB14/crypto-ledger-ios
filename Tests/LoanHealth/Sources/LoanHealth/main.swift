@@ -538,6 +538,41 @@ check(v4Report.state == .hasDebt, "V4 debt is a health card")
 check(v4Report.snapshotLoan?.name == "Aave V4, Main", "widget label is Aave V4, Main")
 near(v4Report.healthAfterDrop(0), d("1.9235"), tol: d("0.001"), message: "V4 what-if calibrates to reported HF")
 check(v4Report.band == .caution, "HF 1.92 is the watch band")
+check(HealthBand(healthFactor: d("1.92")).statusLabel == "Watch", "HF 1.92 is labeled Watch")
+check(HealthBand(healthFactor: d("2.01")).statusLabel == "Comfortable", "above 2 is Comfortable")
+check(HealthBand(healthFactor: d("1.49")).statusLabel == "At risk", "below 1.5 is At risk")
+check(LoanHealthText.combinedLiquidationLine(d("0.48")) == "Liquidation if all collateral falls 48%",
+      "combined liquidation headline")
+
+// MARK: Borrow rates and net carry
+near(LoanRateMath.apy(fromAPR: d("0.041738")), d("0.04262"), tol: d("0.00002"),
+     message: "4.1738 percent APR compounds to about 4.26 percent APY")
+near(LoanRateMath.effectiveBorrowAPY(base: d("0.0417"), riskPremiumBPS: 0), d("0.0417"),
+     message: "zero risk premium leaves the base rate")
+near(LoanRateMath.effectiveBorrowAPY(base: d("0.05"), riskPremiumBPS: 5000), d("0.075"),
+     message: "50 percent risk premium raises a 5 percent base to 7.5 percent")
+near(LoanRateMath.supplyAPY(drawnRate: d("0.04"), utilization: d("0.8"), liquidityFeeBPS: 1000), d("0.0288"),
+     message: "supply APY is drawn rate times utilization after the fee")
+let rateCollateral = [
+    HealthLeg(symbol: "wstETH", amount: 10, priceUSD: 2000, liquidationThreshold: d("0.82"), supplyAPY: d("0.001")),
+    HealthLeg(symbol: "cbBTC", amount: 1, priceUSD: 20000, liquidationThreshold: d("0.85"), supplyAPY: d("0.002")),
+]
+let rateDebt = [
+    HealthLeg(symbol: "USDT", amount: 10000, priceUSD: 1, borrowAPY: d("0.0426"), baseBorrowAPY: d("0.0417")),
+]
+guard let rates = LoanRateMath.summary(collateral: rateCollateral, debt: rateDebt, stakingAPR: d("0.024")) else {
+    check(false, "rate summary missing")
+    exit(1)
+}
+near(rates.borrowAPY, d("0.0426"), message: "borrow APY")
+near(rates.annualDebtCostUSD, 426, message: "yearly debt cost")
+// Collateral 40,000. Supply yield 10*2000*0.001 + 20000*0.002 = 60.
+// Staking 20,000 * 0.024 = 480. Borrow cost 426.
+near(rates.earnAPY, d("0.0135"), message: "earn APY includes staking on the wstETH share")
+near(rates.netCarryAPY, d("0.00285"), message: "net carry is staking plus supply minus borrow, over collateral")
+near(rates.netAPY, (d("60") - d("426")) / d("30000"), tol: d("0.0001"), message: "Aave net APY is on equity")
+check(LoanHealthText.ratePercent(d("0.0426")) == "4.26%", "rate percent copy")
+check(!LoanHealthText.combinedLiquidationLine(d("0.48")).contains("\u{2014}"), "liquidation copy has no em dash")
 
 // MARK: wstETH staking rewards
 near(WstETHMath.earnedETH(amount: d("59.514538653760078522"), startRate: d("1.250597899917282"), currentRate: d("1.2535536417935347")),
