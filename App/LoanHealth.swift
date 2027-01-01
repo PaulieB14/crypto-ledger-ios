@@ -437,7 +437,7 @@ enum LoanHealthText {
         guard let withdraw, withdraw > 0 else { return met }
         let t = healthNumber(target).replacingOccurrences(of: ".00", with: ".0")
         let amount = dollars(withdraw, locale: locale, privacyHidden: privacyHidden)
-        return "\(met). Withdraw up to \(amount) and stay at \(t)"
+        return "Already at \(t). Withdraw up to \(amount)."
     }
 
     /// "4.26%" from a fraction. Rates stay visible in Privacy Mode.

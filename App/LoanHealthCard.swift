@@ -440,6 +440,8 @@ struct LoanHealthCard: View {
                         repay: repay, add: add, withdraw: withdraw, target: target
                     ) ?? met
                 )
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
             } else {
                 privateLine(
                     LoanHealthText.repayLine(repay, target: target, privacyHidden: privacyHidden),

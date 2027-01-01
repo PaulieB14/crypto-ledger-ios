@@ -550,7 +550,7 @@ check(LoanHealthText.targetAlreadyMet(repay: 0, add: 0, target: 2) == "Health is
       "repay and add collateral collapse to one line")
 let metLine = LoanHealthText.targetSectionLine(
     repay: 0, add: 0, withdraw: 34756, target: 2, locale: Locale(identifier: "en_US"))
-check(metLine == "Health is already at 2.0 or higher. Withdraw up to $34,756 and stay at 2.0",
+check(metLine == "Already at 2.0. Withdraw up to $34,756.",
       "target section collapses the already line and withdraw into one line")
 let hiddenMet = LoanHealthText.targetSectionLine(
     repay: 0, add: 0, withdraw: 34756, target: 2, locale: Locale(identifier: "en_US"), privacyHidden: true)
