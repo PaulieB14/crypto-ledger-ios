@@ -729,7 +729,7 @@ struct NetWorthView: View {
         HStack {
             Text(label).foregroundStyle(.secondary)
             Spacer()
-            PrivateFigure(text: Self.signedCurrency(value), hidden: privacyHidden,
+            PrivateFigure(text: HoldingRow.signedCurrency(value), hidden: privacyHidden,
                           color: value > 0 ? Theme.gain : value < 0 ? Theme.loss : Theme.ink)
         }
         .padding(.vertical, 4)
