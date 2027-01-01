@@ -323,7 +323,8 @@ struct NetWorthView: View {
 
                     ForEach(store.loanHealth) { report in
                         LoanStateView(report: report, privacyHidden: privacyHidden,
-                                      initialDrop: demoWhatIfDrop)
+                                      initialDrop: demoWhatIfDrop,
+                                      wstethRewards: store.wstethReward(for: report))
                             .id("loan")
                     }
 

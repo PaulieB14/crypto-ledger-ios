@@ -539,6 +539,19 @@ check(v4Report.snapshotLoan?.name == "Aave V4, Main", "widget label is Aave V4, 
 near(v4Report.healthAfterDrop(0), d("1.9235"), tol: d("0.001"), message: "V4 what-if calibrates to reported HF")
 check(v4Report.band == .caution, "HF 1.92 is the watch band")
 
+// MARK: wstETH staking rewards
+near(WstETHMath.earnedETH(amount: d("59.514538653760078522"), startRate: d("1.250597899917282"), currentRate: d("1.2535536417935347")),
+     d("0.1759"), tol: d("0.001"), message: "wstETH rewards from fixture rates")
+near(WstETHMath.earnedETH(amount: 10, startRate: d("1.25"), currentRate: d("1.25")), 0, message: "flat rate earns nothing")
+check(WstETHMath.earnedETH(amount: 10, startRate: 0, currentRate: d("1.25")) == nil, "missing start rate earns nothing usable")
+near(WstETHMath.earnedUSD(earnedETH: d("0.42"), ethPriceUSD: 3200), 1344, message: "rewards USD")
+let rewardLine = WstETHMath.line(earnedETH: d("0.42"), earnedUSD: 680, aprPercent: d("2.9"), sinceTracking: false)
+check(rewardLine.contains("0.42") && rewardLine.contains("2.9% APR") && !rewardLine.contains("\u{2014}"), "reward line copy")
+let tracked = WstETHMath.line(earnedETH: d("0.01"), earnedUSD: 32, aprPercent: d("2.4"), sinceTracking: true)
+check(tracked.contains("since Argus started tracking"), "first-seen baseline is labeled")
+check(WstETHMath.line(earnedETH: 1, earnedUSD: 1, aprPercent: 2, sinceTracking: false, privacyHidden: true) == "wstETH rewards hidden",
+      "privacy hides reward line")
+
 // No em dash in any copy.
 let copy = [
     LoanHealthText.liquidationLine(symbol: "ETH", .notReachable),

@@ -123,6 +123,24 @@ enum DemoSeed {
     static let lptAccount = "Livepeer Orchestrator 0xa0…b82f"
     static let grtAccount = "The Graph Indexer 0x9f…21aa"
 
+    /// Demo wstETH rewards for the loan card and holding detail.
+    static func wstethRewards() -> [WstETHRewardSnapshot] {
+        guard showsLoan else { return [] }
+        let amount = dec("10")
+        let earned = dec("0.084")
+        return [
+            WstETHRewardSnapshot(
+                amount: amount,
+                earnedETH: earned,
+                earnedUSD: earned * (spots["ETH"] ?? 3200),
+                aprPercent: dec("2.4"),
+                currentRate: dec("1.2536"),
+                startRate: dec("1.2452"),
+                sinceTracking: false,
+                account: v4LoanAccount)
+        ]
+    }
+
     /// Healthy Aave V3 book for the loan and what-if screenshots.
     static func loanReports() -> [LoanHealthReport] {
         guard showsLoan else { return [] }
@@ -141,26 +159,31 @@ enum DemoSeed {
             HealthLeg(symbol: "USDT", amount: 12000, priceUSD: 1),
         ]
         let v4Reported = LoanMath.healthFactor(collateral: v4Collateral, debt: v4Debt) ?? dec("1.92")
-        return [
-            LoanHealthReport(
-                id: loanAccount,
-                name: "Aave Ethereum",
-                status: .read(reported: reported, collateral: collateral, debt: debt,
-                              legsComplete: true, fromAPI: false),
-                updatedAt: Date(),
-                protocolName: "Aave",
-                fullyRead: true
-            ),
-            LoanHealthReport(
-                id: v4LoanAccount,
-                name: "Aave V4, Main",
-                status: .read(reported: v4Reported, collateral: v4Collateral, debt: v4Debt,
-                              legsComplete: true, fromAPI: false),
-                updatedAt: Date(),
-                protocolName: "Aave V4",
-                fullyRead: true
-            ),
-        ]
+        // Loan and what-if frames lead with the V4 card the redesign is for.
+        let v4 = LoanHealthReport(
+            id: v4LoanAccount,
+            name: "Aave V4, Main",
+            status: .read(reported: v4Reported, collateral: v4Collateral, debt: v4Debt,
+                          legsComplete: true, fromAPI: false),
+            updatedAt: Date(),
+            protocolName: "Aave V4",
+            collateralUSD: 10 * (spots["wstETH"] ?? 3800) + dec("0.4") * (spots["cbBTC"] ?? 64000),
+            debtUSD: 12000,
+            fullyRead: true
+        )
+        let v3 = LoanHealthReport(
+            id: loanAccount,
+            name: "Aave Ethereum",
+            status: .read(reported: reported, collateral: collateral, debt: debt,
+                          legsComplete: true, fromAPI: false),
+            updatedAt: Date(),
+            protocolName: "Aave",
+            collateralUSD: 6400,
+            debtUSD: 1800,
+            fullyRead: true
+        )
+        if screen == "loan" || screen == "whatif" { return [v4] }
+        return [v4, v3]
     }
 
     /// A short rise ending on today's net worth, so the hero chart is a line

@@ -1,11 +1,11 @@
 import SwiftUI
 
 extension HealthBand {
-    /// Green above 2, yellow from 1.5 to 2, red below 1.5.
+    /// Green above 2, amber from 1.5 to 2, red below 1.5.
     var color: Color {
         switch self {
         case .safe: Theme.gain
-        case .caution: Color(light: 0xA77B00, dark: 0xF2C94C)
+        case .caution: Color(light: 0xB26206, dark: 0xF5B13C)
         case .danger: Theme.loss
         case .unknown: Theme.inkSecondary
         }
@@ -27,104 +27,265 @@ struct LoanHealthCard: View {
     var privacyHidden: Bool = false
     /// Starting what-if drop, used by the App Store demo screen.
     var initialDrop: Double = 0
+    /// wstETH staking rewards line for this loan, when it holds wstETH.
+    var wstethRewards: WstETHRewardSnapshot? = nil
     /// Price drop for the what-if slider, 0 to 0.9.
     @State private var drop: Double = 0
     /// Target health factor for repay, add collateral, and withdraw.
     @State private var targetHF: Double = 2.0
 
     var body: some View {
-        Card(title: report.name, systemImage: "heart.text.square") {
-            VStack(alignment: .leading, spacing: 10) {
-                headline
-                switch report.state {
-                case .hasDebt:
-                    bufferBadge
-                    liquidationLines
-                    Hairline()
-                    whatIf
-                case .unknown(let reason):
-                    Text(LoanHealthText.unknownLine(reason))
-                        .font(.caption).foregroundStyle(Theme.inkSecondary)
-                case .supplyOnly, .hidden:
-                    EmptyView()
+        VStack(alignment: .leading, spacing: 16) {
+            header
+            gaugeBlock
+            switch report.state {
+            case .hasDebt:
+                usageBar
+                assetRows
+                if let wstethRewards {
+                    rewardsLine(wstethRewards)
                 }
-                footer
+                liquidationRows
+                whatIf
+            case .unknown(let reason):
+                Text(LoanHealthText.unknownLine(reason))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.inkSecondary)
+            case .supplyOnly, .hidden:
+                EmptyView()
             }
+            footer
         }
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(Theme.hairline, lineWidth: 1))
         .accessibilityElement(children: .contain)
         .onAppear { if drop == 0 { drop = initialDrop } }
     }
 
-    private var headline: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(LoanHealthText.healthNumber(report.healthFactor))
-                .font(.figure(40, .medium))
-                .monospacedDigit()
-                .foregroundStyle(report.band.color)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("HEALTH FACTOR").font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
-                Text(report.band.label).font(.caption).foregroundStyle(report.band.color)
+    private var header: some View {
+        HStack(alignment: .center, spacing: 10) {
+            Text(report.name)
+                .font(.headline)
+                .foregroundStyle(Theme.ink)
+            Spacer(minLength: 8)
+            Text(protocolBadge)
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Theme.amber.opacity(0.16), in: Capsule())
+                .foregroundStyle(Theme.amber)
+                .accessibilityLabel(protocolBadge)
+        }
+    }
+
+    private var protocolBadge: String {
+        if report.name.hasPrefix("Aave V4") { return report.name }
+        if report.protocolName == "Spark" { return "Spark" }
+        if report.protocolName == "Aave" { return "Aave V3" }
+        return report.protocolName
+    }
+
+    private var displayedHealth: Decimal? {
+        if drop > 0, report.state == .hasDebt {
+            return report.healthAfterDrop(Decimal(drop))
+        }
+        return report.healthFactor
+    }
+
+    private var gaugeBlock: some View {
+        let health = displayedHealth
+        let band = HealthBand(healthFactor: health)
+        return HStack(alignment: .center, spacing: 16) {
+            HealthGauge(healthFactor: health, band: band)
+                .frame(width: 118, height: 118)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(drop > 0 ? "HEALTH IF PRICES FALL" : "HEALTH FACTOR")
+                    .font(.rubric(10))
+                    .tracking(0.6)
+                    .foregroundStyle(Theme.inkSecondary)
+                Text(LoanHealthText.healthNumber(health))
+                    .font(.figure(40, .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(band.color)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                Text(band.label)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(band.color)
+                if report.state == .hasDebt {
+                    Text(LoanHealthText.bufferBadge(report.liquidationBuffer()))
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(report.band.color.opacity(0.14), in: Capsule())
+                        .foregroundStyle(report.band.color)
+                }
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Health factor \(LoanHealthText.healthNumber(report.healthFactor)), \(report.band.label)")
+        .accessibilityLabel(gaugeAccessibility(health: health, band: band))
     }
 
-    private var bufferBadge: some View {
-        let buffer = report.liquidationBuffer()
-        let band = HealthBand(healthFactor: report.healthFactor)
-        return Text(LoanHealthText.bufferBadge(buffer))
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .background(band.color.opacity(0.14), in: Capsule())
-            .foregroundStyle(band.color)
-            .accessibilityLabel("Liquidation buffer \(LoanHealthText.bufferBadge(buffer))")
+    private func gaugeAccessibility(health: Decimal?, band: HealthBand) -> String {
+        let prefix = drop > 0 ? "Health factor after a price drop" : "Health factor"
+        return "\(prefix) \(LoanHealthText.healthNumber(health)), \(band.label)"
     }
 
-    private var liquidationLines: some View {
-        VStack(alignment: .leading, spacing: 4) {
+    private var usageBar: some View {
+        let collateral = report.collateralUSD ?? LoanMath.collateralValue(collateralLegs) ?? 0
+        let debt = report.debtUSD ?? LoanMath.debtValue(debtLegs) ?? 0
+        let capacity = max(collateral, debt, 1)
+        let debtShare = min(max(debt / capacity, 0), 1)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                figureColumn(title: "COLLATERAL", value: collateral)
+                Spacer()
+                figureColumn(title: "DEBT", value: debt, alignment: .trailing)
+            }
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Theme.hairline)
+                    Capsule()
+                        .fill(report.band.color)
+                        .frame(width: max(8, geo.size.width * CGFloat(NSDecimalNumber(decimal: debtShare).doubleValue)))
+                }
+            }
+            .frame(height: 8)
+            Text(usageCaption(debt: debt, collateral: collateral))
+                .font(.caption)
+                .foregroundStyle(Theme.inkSecondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(privacyHidden
+            ? "Collateral and debt hidden"
+            : "Collateral \(LoanHealthText.dollars(collateral)), debt \(LoanHealthText.dollars(debt))")
+    }
+
+    private func figureColumn(title: String, value: Decimal, alignment: HorizontalAlignment = .leading) -> some View {
+        VStack(alignment: alignment, spacing: 2) {
+            Text(title).font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
+            Text(LoanHealthText.dollars(value, privacyHidden: privacyHidden))
+                .font(.figure(18, .medium))
+                .monospacedDigit()
+                .foregroundStyle(Theme.ink)
+                .blur(radius: privacyHidden ? 6 : 0)
+        }
+    }
+
+    private func usageCaption(debt: Decimal, collateral: Decimal) -> String {
+        if privacyHidden { return "Borrowing against collateral" }
+        guard collateral > 0 else { return "Debt against collateral" }
+        let pct = (debt / collateral) * 100
+        let shown = pct.formatted(.number.precision(.fractionLength(0)).locale(Locale(identifier: "en_US_POSIX")))
+        return "Borrowing \(shown)% of collateral value"
+    }
+
+    private var assetRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("POSITION").font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
+            ForEach(Array(collateralLegs.enumerated()), id: \.offset) { _, leg in
+                assetRow(leg, role: "Collateral")
+            }
+            ForEach(Array(debtLegs.enumerated()), id: \.offset) { _, leg in
+                assetRow(leg, role: "Debt")
+            }
+        }
+    }
+
+    private func assetRow(_ leg: HealthLeg, role: String) -> some View {
+        let qty = leg.amount.formatted(.number.precision(.significantDigits(1...6)))
+        let value = leg.priceUSD.map { $0 * leg.amount }
+        return HStack(spacing: 10) {
+            AssetBadge(symbol: leg.symbol, size: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(leg.symbol).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.ink)
+                Text(role).font(.caption).foregroundStyle(Theme.inkSecondary)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(privacyHidden ? PrivacyMode.redacted : "\(qty) \(leg.symbol)")
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(Theme.ink)
+                if let value {
+                    Text(LoanHealthText.dollars(value, privacyHidden: privacyHidden))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(Theme.inkSecondary)
+                        .blur(radius: privacyHidden ? 5 : 0)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(privacyHidden
+            ? "\(role) \(leg.symbol), amount hidden"
+            : "\(role) \(qty) \(leg.symbol)")
+    }
+
+    private func rewardsLine(_ snap: WstETHRewardSnapshot) -> some View {
+        Text(snap.line(privacyHidden: privacyHidden))
+            .font(.subheadline)
+            .foregroundStyle(Theme.ink)
+            .blur(radius: privacyHidden ? 6 : 0)
+            .accessibilityLabel(privacyHidden ? "wstETH rewards hidden" : snap.line())
+    }
+
+    private var liquidationRows: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("LIQUIDATION").font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
             ForEach(Array(report.liquidationPrices.enumerated()), id: \.offset) { _, item in
                 let line = LoanHealthText.liquidationLine(
                     symbol: item.symbol, item.value, privacyHidden: privacyHidden)
-                Text(line)
-                    .font(.callout)
-                    .foregroundStyle(Theme.ink)
-                    .blur(radius: privacyHidden && liquidationHasPrice(item.value) ? 6 : 0)
-                    .accessibilityLabel(privacyHidden && liquidationHasPrice(item.value)
-                        ? "Liquidation price hidden"
-                        : line)
+                HStack(alignment: .top, spacing: 8) {
+                    Circle()
+                        .fill(report.band.color)
+                        .frame(width: 7, height: 7)
+                        .padding(.top, 6)
+                    Text(line)
+                        .font(.subheadline)
+                        .foregroundStyle(Theme.ink)
+                        .blur(radius: privacyHidden && liquidationHasPrice(item.value) ? 6 : 0)
+                }
+                .accessibilityLabel(privacyHidden && liquidationHasPrice(item.value)
+                    ? "Liquidation price hidden" : line)
             }
             Text("Each price assumes the other assets stay where they are.")
-                .font(.caption2).foregroundStyle(.tertiary)
+                .font(.caption2)
+                .foregroundStyle(Theme.inkSecondary)
         }
     }
 
     private var whatIf: some View {
         let target = Decimal(targetHF)
-        return VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: 10) {
             Text("WHAT IF").font(.rubric(10)).tracking(0.5).foregroundStyle(Theme.inkSecondary)
-            Slider(value: $drop, in: 0...0.9, step: 0.05) {
+            Slider(value: $drop, in: 0...0.9) {
                 Text("Price drop")
             }
             .tint(Theme.amber)
             .accessibilityValue("\(Int((drop * 100).rounded())) percent drop")
             let after = report.healthAfterDrop(Decimal(drop))
-            HStack(spacing: 4) {
-                Text(verbatim: "If prices fall \(Int((drop * 100).rounded()))%, health would be")
-                    .font(.callout).foregroundStyle(Theme.ink)
+            HStack(spacing: 6) {
+                Text("If prices fall \(Int((drop * 100).rounded()))%")
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.ink)
+                Spacer()
                 Text(LoanHealthText.healthNumber(after))
-                    .font(.callout.weight(.semibold)).monospacedDigit()
+                    .font(.subheadline.weight(.semibold))
+                    .monospacedDigit()
                     .foregroundStyle(HealthBand(healthFactor: after).color)
             }
-            Text("Stablecoins hold their price in this estimate.")
-                .font(.caption2).foregroundStyle(.tertiary)
+            Text("Stablecoins hold their price in this estimate. The gauge follows this drop.")
+                .font(.caption2)
+                .foregroundStyle(Theme.inkSecondary)
 
             Stepper(value: $targetHF, in: 1.1...3.0, step: 0.1) {
                 LabeledContent("Target health", value: LoanHealthText.healthNumber(target))
             }
-            .font(.callout)
+            .font(.subheadline)
 
             privateLine(
                 LoanHealthText.repayLine(report.repayToReach(target), target: target, privacyHidden: privacyHidden),
@@ -139,11 +300,13 @@ struct LoanHealthCard: View {
                 visible: LoanHealthText.withdrawLine(report.withdrawableUSD(target), target: target)
             )
         }
+        .padding(12)
+        .background(Theme.paper.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func privateLine(_ text: String, visible: String) -> some View {
         Text(text)
-            .font(.callout)
+            .font(.subheadline)
             .foregroundStyle(Theme.ink)
             .blur(radius: privacyHidden ? 6 : 0)
             .accessibilityLabel(privacyHidden ? "Loan amount hidden" : visible)
@@ -161,7 +324,59 @@ struct LoanHealthCard: View {
                 Text("From Aave's public API because the chain read failed.")
             }
         }
-        .font(.caption2).foregroundStyle(.tertiary)
+        .font(.caption2)
+        .foregroundStyle(Theme.inkSecondary)
+    }
+
+    private var collateralLegs: [HealthLeg] {
+        if case let .read(_, collateral, _, _, _) = report.status {
+            return collateral.filter { $0.amount > 0 }
+        }
+        return []
+    }
+
+    private var debtLegs: [HealthLeg] {
+        if case let .read(_, _, debt, _, _) = report.status {
+            return debt.filter { $0.amount > 0 }
+        }
+        return []
+    }
+}
+
+/// Arc gauge for a health factor. Full arc is health 3.0 and above.
+private struct HealthGauge: View {
+    let healthFactor: Decimal?
+    let band: HealthBand
+
+    var body: some View {
+        let progress = gaugeProgress
+        ZStack {
+            Circle()
+                .trim(from: 0.12, to: 0.88)
+                .stroke(Theme.hairline, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                .rotationEffect(.degrees(90))
+            Circle()
+                .trim(from: 0.12, to: 0.12 + 0.76 * progress)
+                .stroke(band.color, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                .rotationEffect(.degrees(90))
+                .animation(.easeInOut(duration: 0.35), value: progress)
+            VStack(spacing: 0) {
+                Text(LoanHealthText.healthNumber(healthFactor))
+                    .font(.figure(22, .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(band.color)
+                Text("HF")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Theme.inkSecondary)
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var gaugeProgress: CGFloat {
+        guard let healthFactor, healthFactor > 0 else { return 0 }
+        let capped = min(healthFactor, 3)
+        return CGFloat(NSDecimalNumber(decimal: capped / 3).doubleValue)
     }
 }
 
@@ -197,11 +412,13 @@ struct LoanStateView: View {
     let report: LoanHealthReport
     var privacyHidden: Bool = false
     var initialDrop: Double = 0
+    var wstethRewards: WstETHRewardSnapshot? = nil
 
     var body: some View {
         switch report.state {
         case .hasDebt, .unknown:
-            LoanHealthCard(report: report, privacyHidden: privacyHidden, initialDrop: initialDrop)
+            LoanHealthCard(report: report, privacyHidden: privacyHidden,
+                           initialDrop: initialDrop, wstethRewards: wstethRewards)
         case .supplyOnly(let usd):
             LoanSupplyRow(name: report.name, suppliedUSD: usd, privacyHidden: privacyHidden)
         case .hidden:

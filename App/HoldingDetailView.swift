@@ -46,6 +46,9 @@ struct HoldingDetailView: View {
                 header
                 priceCard
                 positionCard
+                if position.assetID.uppercased() == WstETHMath.symbol, let rewards = store.wstethRewardTotal {
+                    wstethRewardsCard(rewards)
+                }
                 if !delegates.isEmpty { stakedWithCard }
                 alertsCard
                 newsCard
@@ -117,6 +120,41 @@ struct HoldingDetailView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 6)
+    }
+
+    private func wstethRewardsCard(_ rewards: WstETHRewardSnapshot) -> some View {
+        Card(title: "Staking rewards", systemImage: "leaf") {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(privacyHidden ? PrivacyMode.redacted : rewards.earnedETH.formatted(.number.precision(.fractionLength(2...4))) + " ETH")
+                        .font(.figure(28, .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.ink)
+                        .blur(radius: privacyHidden ? 6 : 0)
+                    Spacer()
+                    if let usd = rewards.earnedUSD {
+                        Text(LoanHealthText.dollars(usd, privacyHidden: privacyHidden))
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(Theme.gain)
+                            .blur(radius: privacyHidden ? 6 : 0)
+                    }
+                }
+                Text(rewards.line(privacyHidden: privacyHidden))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.inkSecondary)
+                    .blur(radius: privacyHidden ? 6 : 0)
+                Text("wstETH earns by becoming worth more ETH. The rate is stETH per wstETH.")
+                    .font(.caption)
+                    .foregroundStyle(Theme.inkSecondary)
+                if rewards.sinceTracking {
+                    Text("Since Argus started tracking")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.amber)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(privacyHidden ? "wstETH rewards hidden" : rewards.line())
+        }
     }
 
     /// Price history for this coin.

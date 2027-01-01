@@ -87,6 +87,8 @@ final class PortfolioStore {
     private(set) var newLoans: [Lending.Position] = []
     /// One health card per Aave or Spark loan, from the latest refresh.
     private(set) var loanHealth: [LoanHealthReport] = []
+    /// wstETH staking rewards, one row per account that holds wstETH.
+    private(set) var wstethRewards: [WstETHRewardSnapshot] = []
 
     private let initialSpot: [String: Decimal]
     private let aggregator: SourceAggregator
@@ -138,6 +140,7 @@ final class PortfolioStore {
             sourceEntries = []
             history = DemoSeed.history(endingAt: DemoSeed.illustrativeNetWorth)
             loanHealth = DemoSeed.loanReports()
+            wstethRewards = DemoSeed.wstethRewards()
             lastUpdatedAt = Date()
             priceSource = .coinGecko
             recompute()
@@ -313,7 +316,20 @@ final class PortfolioStore {
             state = .loaded
             lastUpdatedAt = Date()
         }
+        let lots = WstETHRewards.amounts(in: manualEntries.map {
+            (account: $0.accountID, asset: $0.assetID, quantity: $0.qtyDelta,
+             liability: $0.kind == .liability, date: $0.timestamp)
+        })
+        wstethRewards = await WstETHRewards.refresh(lots: lots, ethPriceUSD: spot["ETH"])
         publishWidgetSnapshot()
+    }
+
+    func wstethReward(for report: LoanHealthReport) -> WstETHRewardSnapshot? {
+        wstethRewards.first { $0.account == report.id }
+    }
+
+    var wstethRewardTotal: WstETHRewardSnapshot? {
+        WstETHRewards.total(wstethRewards)
     }
 
     /// Keep `base` except for accounts the refresh rewrote.
@@ -490,6 +506,7 @@ final class PortfolioStore {
         history = []
         SnapshotStore.clear()
         loanHealth = []
+        wstethRewards = []
         todayPnL = nil
         weekPnL = nil
         publishWidgetSnapshot()
