@@ -157,7 +157,7 @@ struct ArgusHealthWidget: Widget {
                 .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Loan health")
-        .description("Net worth and the lowest health factor across your Aave and Spark loans.")
+        .description("Net worth and the lowest health factor across your Aave V3, Aave V4, and Spark loans.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular])
     }
 }

@@ -384,7 +384,7 @@ struct NetWorthView: View {
                 ForEach(store.newLoans) { p in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
-                            Text("\(p.protocolName) \(p.chainLabel)").fontWeight(.semibold)
+                            Text(p.displayName).fontWeight(.semibold)
                             Spacer()
                             PrivateFigure(text: p.netUSD.formatted(.currency(code: "USD")), hidden: privacyHidden)
                         }

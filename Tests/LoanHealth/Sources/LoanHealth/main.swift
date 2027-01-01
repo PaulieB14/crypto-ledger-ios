@@ -211,6 +211,7 @@ check(LoanClassifier.classify(facts(collateral: [ethLeg, off2])) == .supplyOnly(
 
 // Protocol plug-in point.
 check(LoanProtocolSupport.supportsHealthCard("Aave") && LoanProtocolSupport.supportsHealthCard("Spark"), "Aave and Spark have cards")
+check(LoanProtocolSupport.supportsHealthCard("Aave V4"), "Aave V4 has a health card")
 check(!LoanProtocolSupport.supportsHealthCard("Fluid") && !LoanProtocolSupport.supportsHealthCard("Morpho"), "others plug in later")
 
 // Reports: state drives health factor, snapshot and copy.
@@ -507,6 +508,36 @@ do {
     defaults.removePersistentDomain(forName: name)
 }
 check(!AlertMessage(id: "x", title: LoanAlertRules.proximityBody("Aave", prox(d("0.1"))), body: "").title.contains("\u{2014}"), "no em dash in proximity copy")
+
+// MARK: Aave V4 fixture (Main spoke, pinned collateral factors)
+// Live-shaped amounts from the 2027-01-01 test wallet, frozen so the math
+// does not depend on the oracle moving. CF is the V4 collateral factor.
+let v4Wst = HealthLeg(symbol: "wstETH", amount: d("59.514538653760078522"),
+                      priceUSD: d("2022.44162121"), liquidationThreshold: d("0.82"))
+let v4Btc = HealthLeg(symbol: "cbBTC", amount: d("2.49450473"),
+                      priceUSD: d("49040.13206106"), liquidationThreshold: d("0.85"))
+let v4Usdt = HealthLeg(symbol: "USDT", amount: d("105507.088316"), priceUSD: d("0.99872598"))
+let v4HF = LoanMath.healthFactor(collateral: [v4Wst, v4Btc], debt: [v4Usdt])
+near(v4HF, d("1.9234613"), tol: d("0.0001"), message: "V4 health factor from effective collateral factors")
+if case let .price(p, _, drop) = LoanMath.liquidationPrice(of: 0, collateral: [v4Wst, v4Btc], debt: [v4Usdt]) {
+    near(p, d("28.5123"), tol: d("0.01"), message: "V4 wstETH liquidation price")
+    check(drop > d("0.98"), "V4 wstETH drop is large because cbBTC covers most of the debt")
+} else { check(false, "V4 wstETH liquidation price missing") }
+if case let .price(p, _, drop) = LoanMath.liquidationPrice(of: 1, collateral: [v4Wst, v4Btc], debt: [v4Usdt]) {
+    near(p, d("3147.45"), tol: d("0.1"), message: "V4 cbBTC liquidation price")
+    check(drop > d("0.93"), "V4 cbBTC drop is large because wstETH covers most of the debt")
+} else { check(false, "V4 cbBTC liquidation price missing") }
+check(LoanProtocolSupport.supportsHealthCard("Aave V4"), "V4 report uses the health card")
+let v4Report = LoanHealthReport(
+    id: "Aave V4 Ethereum, Main, 0x94e7 · 0xabc",
+    name: "Aave V4, Main",
+    status: .read(reported: d("1.9235"), collateral: [v4Wst, v4Btc], debt: [v4Usdt],
+                  legsComplete: true, fromAPI: false),
+    updatedAt: Date(), protocolName: "Aave V4", fullyRead: true)
+check(v4Report.state == .hasDebt, "V4 debt is a health card")
+check(v4Report.snapshotLoan?.name == "Aave V4, Main", "widget label is Aave V4, Main")
+near(v4Report.healthAfterDrop(0), d("1.9235"), tol: d("0.001"), message: "V4 what-if calibrates to reported HF")
+check(v4Report.band == .caution, "HF 1.92 is the watch band")
 
 // No em dash in any copy.
 let copy = [

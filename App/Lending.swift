@@ -69,16 +69,42 @@ enum Lending {
         /// treated as "you repaid".
         var fullyRead: Bool
         var source: Source = .onchain
+        /// V4 spoke name (`Main`). Nil for V3 and other protocols.
+        var spokeName: String? = nil
+        /// V4 spoke address, lowercased. Nil for V3 and other protocols.
+        var spokeAddress: String? = nil
 
-        var id: String { "\(protocolName):\(chain):\(wallet)" }
+        var id: String {
+            if let spokeAddress { return "\(protocolName):\(chain):\(spokeAddress):\(wallet)" }
+            return "\(protocolName):\(chain):\(wallet)"
+        }
+        /// Chain half of the account key. V4 appends the spoke name and
+        /// address so two spokes on one chain are two accounts, and a refresh
+        /// can tell which spoke a stored loan belongs to.
+        var accountChainLabel: String {
+            if protocolName == "Aave V4", let spokeName, !spokeName.isEmpty {
+                if let spokeAddress, !spokeAddress.isEmpty {
+                    return "\(chainLabel), \(spokeName), \(spokeAddress.lowercased())"
+                }
+                return "\(chainLabel), \(spokeName)"
+            }
+            return chainLabel
+        }
         /// Label from before the key included a wallet (`Aave Ethereum`).
         /// Refresh still matches it for a single-wallet row.
         var legacyAccountLabel: String {
-            LendingAccountKey.legacyAccountID(protocolName: protocolName, chainLabel: chainLabel)
+            LendingAccountKey.legacyAccountID(protocolName: protocolName, chainLabel: accountChainLabel)
         }
         /// Protocol, chain, and wallet. Two addresses on one market are not one account.
         var accountLabel: String {
-            LendingAccountKey.accountID(protocolName: protocolName, chainLabel: chainLabel, wallet: wallet)
+            LendingAccountKey.accountID(protocolName: protocolName, chainLabel: accountChainLabel, wallet: wallet)
+        }
+        /// Health card and import title. V4 reads `Aave V4, Main`.
+        var displayName: String {
+            if protocolName == "Aave V4", let spokeName, !spokeName.isEmpty {
+                return "Aave V4, \(spokeName)"
+            }
+            return legacyAccountLabel
         }
         var netUSD: Decimal { collateralUSD - debtUSD }
     }
@@ -105,6 +131,13 @@ enum Lending {
         "\(protocolName):\(chain.rawValue)"
     }
 
+    /// V4 positions are per spoke. The chain-level key is what a refresh of
+    /// a known V4 loan asks for, so every spoke on that chain is re-read.
+    static func v4ScopeKey(_ chain: WalletChain, spoke: String? = nil) -> String {
+        if let spoke, !spoke.isEmpty { return "Aave V4:\(chain.rawValue):\(spoke.lowercased())" }
+        return "Aave V4:\(chain.rawValue)"
+    }
+
     /// Every protocol on `chains`, or only the `protocol:chain` pairs in
     /// `only` when given — a launch refresh asks just the markets a wallet
     /// already has loans on.
@@ -123,6 +156,7 @@ enum Lending {
         async let compound = compoundScan(user: addr, want: want)
         async let fluid = fluidScan(user: addr, want: want)
         async let morpho = morphoScan(user: addr, want: want)
+        async let v4 = AaveV4.scan(user: addr, chains: wanted, only: only)
 
         var out = Scan()
         await withTaskGroup(of: (Market, Bool, Position?).self) { group in
@@ -151,6 +185,13 @@ enum Lending {
             guard let market = aaveMarkets.first(where: { $0.chain.rawValue == p.chain && $0.protocolName == "Aave" })
             else { continue }
             await AaveAPI.crossCheck(position: p, market: market)
+        }
+        let v4Scan = await v4
+        out.positions += v4Scan.positions
+        out.answered.formUnion(v4Scan.answered)
+        out.failed.formUnion(v4Scan.failed)
+        for p in v4Scan.positions where p.source == .onchain {
+            await AaveV4API.crossCheck(position: p)
         }
         for part in await [compound, fluid, morpho] {
             out.positions += part.positions

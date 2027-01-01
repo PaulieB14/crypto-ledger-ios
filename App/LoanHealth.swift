@@ -435,7 +435,7 @@ struct LoanFacts: Sendable {
 /// Which protocols get a health card and what-if tools. Add a name here when
 /// its reader supplies a trustworthy health factor.
 enum LoanProtocolSupport {
-    static let healthCard: Set<String> = ["Aave", "Spark"]
+    static let healthCard: Set<String> = ["Aave", "Aave V4", "Spark"]
     static func supportsHealthCard(_ protocolName: String) -> Bool { healthCard.contains(protocolName) }
 }
 
